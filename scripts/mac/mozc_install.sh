@@ -60,6 +60,13 @@ typeset -gra VERIFY_BINARY_PATHS=(
 typeset -gr CI_WORKFLOW_FILE="macos.yaml"
 typeset -gr HERMETIC_PYTHON_TARGET="@rules_python//python/bin:python"
 typeset -gr PLIST_BUDDY="/usr/libexec/PlistBuddy"
+# Clear host Android SDK env vars so rules_android's android_sdk_repository
+# does not fail macOS-only builds when ANDROID_HOME/ANDROID_SDK_ROOT points
+# to an SDK directory without installed platform APIs.
+typeset -gra BAZEL_MACOS_REPO_ENV_FLAGS=(
+  "--repo_env=ANDROID_HOME="
+  "--repo_env=ANDROID_SDK_ROOT="
+)
 
 typeset -g MOZC_SCRIPT_FILE="${${(%):-%x}:A}"
 
@@ -1073,7 +1080,7 @@ acquire_pkg_local_build() {
 
   execute --step "update-deps" --cwd "$src_dir" \
     --hint "Check network connectivity and Bazelisk configuration." \
-    -- bazelisk run "$HERMETIC_PYTHON_TARGET" -- "${src_dir}/build_tools/update_deps.py" --nondk || return $?
+    -- bazelisk run "${BAZEL_MACOS_REPO_ENV_FLAGS[@]}" "$HERMETIC_PYTHON_TARGET" -- "${src_dir}/build_tools/update_deps.py" --nondk || return $?
 
   should_skip_qt_build "$src_dir" "$rebuild_qt" "${required_archs[@]}" || return $?
   if (( QT_SKIP_BUILD )); then
@@ -1082,13 +1089,13 @@ acquire_pkg_local_build() {
     log_out "[build] Qt build required: ${QT_SKIP_REASON}"
     execute --step "build-qt" --cwd "$src_dir" \
       --hint "Verify Xcode.app, cmake, and available disk space." \
-      -- bazelisk run "$HERMETIC_PYTHON_TARGET" -- \
+      -- bazelisk run "${BAZEL_MACOS_REPO_ENV_FLAGS[@]}" "$HERMETIC_PYTHON_TARGET" -- \
       "${src_dir}/build_tools/build_qt.py" --release --confirm_license "--macos_cpus=${macos_cpus}" || return $?
   fi
 
   execute --step "bazel-build" --cwd "$src_dir" \
     --hint "Check Bazel output above for compilation or signing errors." \
-    -- bazelisk build package --config release_build "--macos_cpus=${macos_cpus}" || return $?
+    -- bazelisk build "${BAZEL_MACOS_REPO_ENV_FLAGS[@]}" package --config release_build "--macos_cpus=${macos_cpus}" || return $?
 
   local pkg_path="${src_dir}/bazel-bin/mac/Mozc.pkg"
   if (( ! DRY_RUN )) && [[ ! -f "$pkg_path" ]]; then
