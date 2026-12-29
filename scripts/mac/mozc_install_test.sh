@@ -406,7 +406,62 @@ test_command_failure_exits_early_with_returncode() {
   assert_contains "update-deps" "$RUN_ERR"
   assert_contains "network unreachable" "$RUN_ERR"
   assert_not_contains "build_qt.py" "${(F)MOCK_CMD_LOG}"
-  assert_not_contains "bazelisk build package" "${(F)MOCK_CMD_LOG}"
+  assert_not_contains "bazelisk build" "${(F)MOCK_CMD_LOG}"
+}
+
+test_local_build_clears_android_sdk_repo_env() {
+  local had_android_home=0
+  local prev_android_home=""
+  if (( ${+ANDROID_HOME} )); then
+    had_android_home=1
+    prev_android_home="$ANDROID_HOME"
+  fi
+  local had_android_sdk_root=0
+  local prev_android_sdk_root=""
+  if (( ${+ANDROID_SDK_ROOT} )); then
+    had_android_sdk_root=1
+    prev_android_sdk_root="$ANDROID_SDK_ROOT"
+  fi
+
+  {
+    export ANDROID_HOME="/nonexistent/android/sdk"
+    export ANDROID_SDK_ROOT="/nonexistent/android/sdk"
+
+    rt_run_cmd() {
+      shift 2
+      MOCK_CMD_LOG+=("${(j: :)@}")
+      CMD_RC=0
+      CMD_STDOUT=""
+      CMD_STDERR=""
+      if [[ "${1:-}" == "xcode-select" && "${2:-}" == "-p" ]]; then
+        CMD_STDOUT="/Applications/Xcode.app/Contents/Developer"
+      elif [[ "${1:-}" == "xcodebuild" && "${2:-}" == "-version" ]]; then
+        CMD_STDOUT="Xcode 16.2"
+      elif [[ "${1:-}" == "bazelisk" && "${2:-}" == "build" ]]; then
+        mkdir -p "${REPO_ROOT}/src/bazel-bin/mac"
+        print -r -- "pkg" >"${REPO_ROOT}/src/bazel-bin/mac/Mozc.pkg"
+      fi
+    }
+
+    acquire_pkg_local_build host 0 arm64 >/dev/null
+    assert_eq "0" "$?"
+
+    local logged="${(F)MOCK_CMD_LOG}"
+    assert_contains "bazelisk run --repo_env=ANDROID_HOME= --repo_env=ANDROID_SDK_ROOT= @rules_python//python/bin:python -- ${REPO_ROOT}/src/build_tools/update_deps.py --nondk" "$logged"
+    assert_contains "bazelisk run --repo_env=ANDROID_HOME= --repo_env=ANDROID_SDK_ROOT= @rules_python//python/bin:python -- ${REPO_ROOT}/src/build_tools/build_qt.py --release --confirm_license --macos_cpus=arm64" "$logged"
+    assert_contains "bazelisk build --repo_env=ANDROID_HOME= --repo_env=ANDROID_SDK_ROOT= package --config release_build --macos_cpus=arm64" "$logged"
+  } always {
+    if (( had_android_home )); then
+      export ANDROID_HOME="$prev_android_home"
+    else
+      unset ANDROID_HOME
+    fi
+    if (( had_android_sdk_root )); then
+      export ANDROID_SDK_ROOT="$prev_android_sdk_root"
+    else
+      unset ANDROID_SDK_ROOT
+    fi
+  }
 }
 
 # --- Dry-run tests ---
@@ -417,9 +472,9 @@ test_install_local_build_dry_run_commands() {
 
   local snippet=""
   for snippet in \
-    "bazelisk run @rules_python//python/bin:python -- ${REPO_ROOT}/src/build_tools/update_deps.py --nondk" \
-    "bazelisk run @rules_python//python/bin:python -- ${REPO_ROOT}/src/build_tools/build_qt.py --release --confirm_license --macos_cpus=arm64" \
-    "bazelisk build package --config release_build --macos_cpus=arm64" \
+    "bazelisk run --repo_env=ANDROID_HOME= --repo_env=ANDROID_SDK_ROOT= @rules_python//python/bin:python -- ${REPO_ROOT}/src/build_tools/update_deps.py --nondk" \
+    "bazelisk run --repo_env=ANDROID_HOME= --repo_env=ANDROID_SDK_ROOT= @rules_python//python/bin:python -- ${REPO_ROOT}/src/build_tools/build_qt.py --release --confirm_license --macos_cpus=arm64" \
+    "bazelisk build --repo_env=ANDROID_HOME= --repo_env=ANDROID_SDK_ROOT= package --config release_build --macos_cpus=arm64" \
     "launchctl bootout gui/501 /Library/LaunchAgents/org.mozc.inputmethod.Japanese.Converter.plist" \
     "launchctl bootout gui/501 /Library/LaunchAgents/org.mozc.inputmethod.Japanese.Renderer.plist" \
     "sudo rm -rf '/Library/Input Methods/Mozc.app'" \
@@ -672,6 +727,7 @@ run_test test_non_macos_rejected
 run_test test_old_macos_rejected
 run_test test_root_execution_rejected
 run_test test_command_failure_exits_early_with_returncode
+run_test test_local_build_clears_android_sdk_repo_env
 run_test test_install_local_build_dry_run_commands
 run_test test_install_from_ci_dry_run_commands
 run_test test_uninstall_dry_run_preserves_user_data
