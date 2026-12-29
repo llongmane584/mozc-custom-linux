@@ -909,5 +909,92 @@ TEST_F(MozcImkInputControllerTest, FloatingPreeditWindowNotShownForNonTargetAppI
   EXPECT_TRUE(mock_renderer_->CalledCommand().show_preedit_window());
 }
 
+TEST_F(MozcImkInputControllerTest, FloatingPreeditWindowMenuIsFlatAndValidated) {
+  ResetClientBundleIdentifier(@"com.google.android.studio");
+
+  NSMenu *test_menu = [[NSMenu alloc] initWithTitle:@"Mozc"];
+  NSMenuItem *config_item = [[NSMenuItem alloc] initWithTitle:@"Preferences..."
+                                                       action:@selector(configClicked:)
+                                                keyEquivalent:@""];
+  [config_item setTarget:controller_];
+  [test_menu addItem:config_item];
+  [controller_ setValue:test_menu forKey:@"menu_"];
+
+  NSMenu *menu = [controller_ menu];
+  ASSERT_EQ(menu, test_menu);
+
+  // All items must be top-level (no submenu) so InputMethodKit dispatches clicks properly.
+  NSMenuItem *header_item = nil;
+  NSMenuItem *auto_item = nil;
+  NSMenuItem *always_item = nil;
+  NSMenuItem *off_item = nil;
+  NSMenuItem *toggle_item = nil;
+  for (NSMenuItem *item in [menu itemArray]) {
+    EXPECT_EQ([item submenu], nil);
+    if ([item isSeparatorItem]) {
+      continue;
+    }
+    if ([item action] == @selector(preeditWindowModeAutoClicked:)) {
+      auto_item = item;
+    } else if ([item action] == @selector(preeditWindowModeAlwaysClicked:)) {
+      always_item = item;
+    } else if ([item action] == @selector(preeditWindowModeOffClicked:)) {
+      off_item = item;
+    } else if ([item action] == @selector(preeditWindowToggleCurrentAppClicked:)) {
+      toggle_item = item;
+    } else if ([item action] == nil) {
+      header_item = item;
+    }
+  }
+
+  ASSERT_NE(header_item, nil);
+  ASSERT_NE(auto_item, nil);
+  ASSERT_NE(always_item, nil);
+  ASSERT_NE(off_item, nil);
+  ASSERT_NE(toggle_item, nil);
+
+  EXPECT_TRUE([controller_ validateMenuItem:config_item]);
+  EXPECT_FALSE([header_item isEnabled]);
+  EXPECT_FALSE([controller_ validateMenuItem:header_item]);
+
+  // Default mode is Auto, and Android Studio is enabled by default.
+  EXPECT_EQ([auto_item state], NSControlStateValueOn);
+  EXPECT_EQ([always_item state], NSControlStateValueOff);
+  EXPECT_EQ([off_item state], NSControlStateValueOff);
+  EXPECT_EQ([toggle_item state], NSControlStateValueOn);
+  EXPECT_TRUE([toggle_item isEnabled]);
+  EXPECT_EQ([toggle_item action], @selector(preeditWindowToggleCurrentAppClicked:));
+  EXPECT_TRUE([controller_ validateMenuItem:toggle_item]);
+
+  // Switching to Always On disables the per-app toggle item (both action and enabled state).
+  [controller_ preeditWindowModeAlwaysClicked:nil];
+  [controller_ menu];
+  EXPECT_EQ([auto_item state], NSControlStateValueOff);
+  EXPECT_EQ([always_item state], NSControlStateValueOn);
+  EXPECT_EQ([off_item state], NSControlStateValueOff);
+  EXPECT_FALSE([toggle_item isEnabled]);
+  EXPECT_EQ([toggle_item action], nullptr);
+  EXPECT_FALSE([controller_ validateMenuItem:toggle_item]);
+
+  // Switching back to Auto restores the per-app toggle item.
+  [controller_ preeditWindowModeAutoClicked:nil];
+  [controller_ menu];
+  EXPECT_EQ([auto_item state], NSControlStateValueOn);
+  EXPECT_TRUE([toggle_item isEnabled]);
+  EXPECT_EQ([toggle_item action], @selector(preeditWindowToggleCurrentAppClicked:));
+  EXPECT_TRUE([controller_ validateMenuItem:toggle_item]);
+
+  // Empty bundle ID disables the per-app toggle item even in Auto mode.
+  ResetClientBundleIdentifier(nil);
+  NSMenu *empty_bundle_menu = [[NSMenu alloc] initWithTitle:@"Mozc"];
+  [controller_ setValue:empty_bundle_menu forKey:@"menu_"];
+  [controller_ menu];
+  NSMenuItem *last_item = [[empty_bundle_menu itemArray] lastObject];
+  ASSERT_NE(last_item, nil);
+  EXPECT_FALSE([last_item isEnabled]);
+  EXPECT_EQ([last_item action], nullptr);
+  EXPECT_FALSE([controller_ validateMenuItem:last_item]);
+}
+
 }  // namespace
 }  // namespace mozc

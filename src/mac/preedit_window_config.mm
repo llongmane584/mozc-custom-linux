@@ -44,7 +44,7 @@ NSString *const kPreeditWindowExcludedBundleIDsKey = @"PreeditWindowExcludedBund
 
 namespace {
 
-constexpr std::array<absl::string_view, 21> kDefaultTargetBundleIDs = {
+constexpr std::array<absl::string_view, 23> kDefaultTargetBundleIDs = {
     // Terminal emulators
     "com.apple.Terminal",
     "com.googlecode.iterm2",
@@ -66,6 +66,8 @@ constexpr std::array<absl::string_view, 21> kDefaultTargetBundleIDs = {
     "com.todesktop.230313mzl4w4u92",  // Cursor
     "com.exafunction.windsurf",
     "com.google.antigravity",
+    "com.google.android.studio",
+    "com.google.android.studio-EAP",
     "dev.zed.Zed",
     "dev.zed.Zed-Preview",
 };
@@ -96,7 +98,9 @@ void SaveBundleIdSet(const BundleIdSet &bundles, NSUserDefaults *defaults, NSStr
   for (const std::string &bundle : bundles) {
     [array addObject:[NSString stringWithUTF8String:bundle.c_str()]];
   }
-  [ResolveDefaults(defaults) setObject:array forKey:key];
+  NSUserDefaults *resolved = ResolveDefaults(defaults);
+  [resolved setObject:array forKey:key];
+  [resolved synchronize];
 }
 
 }  // namespace
@@ -172,7 +176,9 @@ void SavePreeditWindowMode(PreeditWindowMode mode, NSUserDefaults *defaults) {
   NSString *ns_str = [[NSString alloc] initWithBytes:mode_str.data()
                                               length:mode_str.size()
                                             encoding:NSUTF8StringEncoding];
-  [ResolveDefaults(defaults) setObject:ns_str forKey:kPreeditWindowModeKey];
+  NSUserDefaults *resolved = ResolveDefaults(defaults);
+  [resolved setObject:ns_str forKey:kPreeditWindowModeKey];
+  [resolved synchronize];
 }
 
 BundleIdSet LoadAdditionalPreeditBundleIDs(NSUserDefaults *defaults) {
