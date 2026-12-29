@@ -29,6 +29,8 @@
 
 #include "renderer/window_util.h"
 
+#include <algorithm>
+
 #include "base/coordinates.h"
 
 namespace mozc {
@@ -234,6 +236,28 @@ Rect WindowUtil::GetWindowRectForInfolistWindow(const Size& window_size,
     infolist_pos.y = candidate_rect.Top();
   }
   return Rect(infolist_pos, window_size);
+}
+
+Rect WindowUtil::GetWindowRectForPreeditWindow(const Rect& preedit_rect,
+                                               const Size& window_size,
+                                               const Rect& working_area,
+                                               bool vertical) {
+  if (vertical) {
+    const Point target_point(preedit_rect.Left(), preedit_rect.Top());
+    return GetWindowRectForMainWindowFromPreeditRectVertical(
+        target_point, preedit_rect, window_size, Point(0, 0), working_area);
+  }
+  const Point target_point(preedit_rect.Left(), preedit_rect.Bottom());
+  return GetWindowRectForMainWindowFromPreeditRectHorizontal(
+      target_point, preedit_rect, window_size, Point(0, 0), working_area);
+}
+
+Rect WindowUtil::UnionRect(const Rect& lhs, const Rect& rhs) {
+  const int left = std::min(lhs.Left(), rhs.Left());
+  const int top = std::min(lhs.Top(), rhs.Top());
+  const int right = std::max(lhs.Right(), rhs.Right());
+  const int bottom = std::max(lhs.Bottom(), rhs.Bottom());
+  return Rect(left, top, right - left, bottom - top);
 }
 }  // namespace renderer
 }  // namespace mozc

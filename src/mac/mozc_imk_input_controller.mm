@@ -36,6 +36,7 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
@@ -47,6 +48,7 @@
 #include <utility>
 
 #import "mac/KeyCodeMap.h"
+#import "mac/preedit_window_config.h"
 #import "mac/renderer_receiver.h"
 
 #include "absl/log/log.h"
@@ -186,6 +188,7 @@ bool CanSurroundingText(absl::string_view bundle_id) {
 @synthesize rendererCommand = rendererCommand_;
 @synthesize replacementRange = replacementRange_;
 @synthesize imkClientForTest = imkClientForTest_;
+@synthesize preeditWindowDefaultsForTest = preeditWindowDefaultsForTest_;
 - (mozc::client::ClientInterface *)mozcClient {
   return mozcClient_.get();
 }
@@ -227,6 +230,12 @@ bool CanSurroundingText(absl::string_view bundle_id) {
   mozcClient_ = mozc::client::ClientFactory::NewClient();
   lastKeyDownTime_ = 0;
   lastKeyCode_ = 0;
+  preeditWindowDefaultsForTest_ = nil;
+  preeditWindowMenuRoot_ = nil;
+  preeditWindowAutoItem_ = nil;
+  preeditWindowAlwaysItem_ = nil;
+  preeditWindowOffItem_ = nil;
+  preeditWindowToggleAppItem_ = nil;
 
   // We don't check the return value of NSBundle because it fails during tests.
   [[NSBundle mainBundle] loadNibNamed:@"Config" owner:self topLevelObjects:nil];
@@ -257,6 +266,12 @@ bool CanSurroundingText(absl::string_view bundle_id) {
   originalString_ = nil;
   composedString_ = nil;
   imkClientForTest_ = nil;
+  preeditWindowDefaultsForTest_ = nil;
+  preeditWindowMenuRoot_ = nil;
+  preeditWindowAutoItem_ = nil;
+  preeditWindowAlwaysItem_ = nil;
+  preeditWindowOffItem_ = nil;
+  preeditWindowToggleAppItem_ = nil;
   mozcRenderer_.reset();
   mozcClient_.reset();
   DLOG(INFO) << "dealloc server";
@@ -269,7 +284,101 @@ bool CanSurroundingText(absl::string_view bundle_id) {
   return [super client];
 }
 
+- (BOOL)isJapanesePreferredLanguage {
+  NSString *primary = [[NSLocale preferredLanguages] firstObject];
+  return primary != nil && [primary hasPrefix:@"ja"];
+}
+
+- (void)ensurePreeditWindowMenu {
+  if (menu_ == nil || preeditWindowMenuRoot_ != nil) {
+    return;
+  }
+  const BOOL isJa = [self isJapanesePreferredLanguage];
+
+  NSMenu *submenu = [[NSMenu alloc]
+      initWithTitle:isJa ? @"フローティング変換表示" : @"Floating Preedit Window"];
+  [submenu setAutoenablesItems:NO];
+
+  preeditWindowAutoItem_ = [[NSMenuItem alloc]
+      initWithTitle:isJa ? @"自動（ターミナル・IDE）" : @"Auto (Terminals & IDEs)"
+             action:@selector(preeditWindowModeAutoClicked:)
+      keyEquivalent:@""];
+  [preeditWindowAutoItem_ setTarget:self];
+  [submenu addItem:preeditWindowAutoItem_];
+
+  preeditWindowAlwaysItem_ = [[NSMenuItem alloc]
+      initWithTitle:isJa ? @"常に表示" : @"Always On"
+             action:@selector(preeditWindowModeAlwaysClicked:)
+      keyEquivalent:@""];
+  [preeditWindowAlwaysItem_ setTarget:self];
+  [submenu addItem:preeditWindowAlwaysItem_];
+
+  preeditWindowOffItem_ = [[NSMenuItem alloc]
+      initWithTitle:isJa ? @"オフ" : @"Off"
+             action:@selector(preeditWindowModeOffClicked:)
+      keyEquivalent:@""];
+  [preeditWindowOffItem_ setTarget:self];
+  [submenu addItem:preeditWindowOffItem_];
+
+  [submenu addItem:[NSMenuItem separatorItem]];
+
+  preeditWindowToggleAppItem_ = [[NSMenuItem alloc]
+      initWithTitle:isJa ? @"自動モードの対象" : @"Auto-enable for Current App"
+             action:@selector(preeditWindowToggleCurrentAppClicked:)
+      keyEquivalent:@""];
+  [preeditWindowToggleAppItem_ setTarget:self];
+  [submenu addItem:preeditWindowToggleAppItem_];
+
+  preeditWindowMenuRoot_ = [[NSMenuItem alloc]
+      initWithTitle:isJa ? @"フローティング変換表示" : @"Floating Preedit Window"
+             action:nil
+      keyEquivalent:@""];
+  [preeditWindowMenuRoot_ setSubmenu:submenu];
+
+  [menu_ addItem:[NSMenuItem separatorItem]];
+  [menu_ addItem:preeditWindowMenuRoot_];
+}
+
+- (void)refreshPreeditWindowMenu {
+  if (preeditWindowMenuRoot_ == nil) {
+    return;
+  }
+  const BOOL isJa = [self isJapanesePreferredLanguage];
+  const mozc::mac::PreeditWindowMode mode =
+      mozc::mac::LoadPreeditWindowMode(preeditWindowDefaultsForTest_);
+
+  [preeditWindowAutoItem_
+      setState:(mode == mozc::mac::PreeditWindowMode::kAuto ? NSControlStateValueOn
+                                                            : NSControlStateValueOff)];
+  [preeditWindowAlwaysItem_
+      setState:(mode == mozc::mac::PreeditWindowMode::kAlways ? NSControlStateValueOn
+                                                              : NSControlStateValueOff)];
+  [preeditWindowOffItem_
+      setState:(mode == mozc::mac::PreeditWindowMode::kOff ? NSControlStateValueOn
+                                                           : NSControlStateValueOff)];
+
+  if (clientBundle_.empty()) {
+    [preeditWindowToggleAppItem_
+        setTitle:isJa ? @"自動モードの対象（アプリ未検出）"
+                      : @"Auto-enable for Current App (Unknown)"];
+    [preeditWindowToggleAppItem_ setState:NSControlStateValueOff];
+    [preeditWindowToggleAppItem_ setEnabled:NO];
+  } else {
+    NSString *bundleStr = [NSString stringWithUTF8String:clientBundle_.c_str()];
+    const bool enabledInAuto =
+        mozc::mac::IsBundleEnabledInAutoMode(clientBundle_, preeditWindowDefaultsForTest_);
+    [preeditWindowToggleAppItem_
+        setTitle:isJa ? [NSString stringWithFormat:@"自動モードの対象: %@", bundleStr]
+                      : [NSString stringWithFormat:@"Auto-enable for %@", bundleStr]];
+    [preeditWindowToggleAppItem_
+        setState:(enabledInAuto ? NSControlStateValueOn : NSControlStateValueOff)];
+    [preeditWindowToggleAppItem_ setEnabled:(mode == mozc::mac::PreeditWindowMode::kAuto)];
+  }
+}
+
 - (NSMenu *)menu {
+  [self ensurePreeditWindowMenu];
+  [self refreshPreeditWindowMenu];
   return menu_;
 }
 
@@ -709,6 +818,7 @@ bool CanSurroundingText(absl::string_view bundle_id) {
 - (void)clearCandidates {
   rendererCommand_.set_type(RendererCommand::UPDATE);
   rendererCommand_.set_visible(false);
+  rendererCommand_.set_show_preedit_window(false);
   rendererCommand_.clear_output();
   if (mozcRenderer_) {
     mozcRenderer_->ExecCommand(rendererCommand_);
@@ -727,62 +837,111 @@ bool CanSurroundingText(absl::string_view bundle_id) {
              : NSMakeRange(cursorPosition_, 0);
 }
 
+- (BOOL)shouldShowFloatingPreeditWindow {
+  return mozc::mac::ShouldShowPreeditWindowForBundle(clientBundle_,
+                                                     preeditWindowDefaultsForTest_);
+}
+
+- (void)updatePreeditRectangleForPosition:(int32_t)position {
+  NSRect preeditRect = NSZeroRect;
+  bool hasValidRect = false;
+  // Some applications throw an error when we call attributesForCharacterIndex.
+  DLOG(INFO) << "attributesForCharacterIndex: " << position;
+  @try {
+    NSDictionary *clientData = [[self client] attributesForCharacterIndex:position
+                                                      lineHeightRectangle:&preeditRect];
+    // IMKBaseline: Left-bottom of the composition.
+    NSValue *baselineValue = clientData[@"IMKBaseline"];
+    if (baselineValue != nil) {
+      const NSPoint baseline = [baselineValue pointValue];
+      // IMKTextOrientation: 0: vertical writing, 1: horizontal writing.
+      // IMKLineHeight: Height of the composition (in horizontal writing).
+      // NSFont: Font information of the composition.
+      // IMKLineAscent: Not sure. A float number. (e.g. 9.240234)
+      const int right_offset = preeditRect.size.width;
+      const int top_offset = -preeditRect.size.height;
+      const bool isEmptyOriginRect =
+          (baseline.x == 0 && baseline.y == 0 && right_offset == 0 && top_offset == 0);
+      if (!isEmptyOriginRect) {
+        RendererCommand::Rectangle *rect = rendererCommand_.mutable_preedit_rectangle();
+        rect->set_left(baseline.x);
+        rect->set_right(baseline.x + right_offset);
+        rect->set_top(baseline.y + top_offset);
+        rect->set_bottom(baseline.y);
+        hasValidRect = true;
+      }
+    }
+  } @catch (NSException *exception) {
+    LOG(ERROR) << "Exception from [" << clientBundle_ << "] " << [[exception name] UTF8String]
+               << "," << [[exception reason] UTF8String];
+  }
+
+  if (!hasValidRect) {
+    int win_x = 0;
+    int win_y = 0;
+    int win_width = 0;
+    int win_height = 0;
+    if (mozc::MacUtil::GetFrontmostWindowBounds(&win_x, &win_y, &win_width, &win_height)) {
+      constexpr int kFallbackHorizontalInset = 24;
+      constexpr int kFallbackBottomInset = 32;
+      constexpr int kFallbackLineHeight = 20;
+      const int left = win_x + std::min(kFallbackHorizontalInset, win_width / 4);
+      const int bottom = win_y + std::max(kFallbackLineHeight, win_height - kFallbackBottomInset);
+      RendererCommand::Rectangle *rect = rendererCommand_.mutable_preedit_rectangle();
+      rect->set_left(left);
+      rect->set_right(left + 1);
+      rect->set_top(bottom - kFallbackLineHeight);
+      rect->set_bottom(bottom);
+    }
+  }
+}
+
 - (void)delayedUpdateCandidates {
   if (!mozcRenderer_) {
     return;
   }
 
-  // If there is no candidate, the candidate window is closed.
-  if (rendererCommand_.output().candidate_window().candidate_size() == 0) {
+  const bool hasCandidates =
+      rendererCommand_.output().has_candidate_window() &&
+      rendererCommand_.output().candidate_window().candidate_size() > 0;
+  const bool hasPreedit =
+      rendererCommand_.output().has_preedit() &&
+      rendererCommand_.output().preedit().segment_size() > 0;
+  const bool showPreedit = hasPreedit && [self shouldShowFloatingPreeditWindow];
+
+  // If neither candidate window nor floating preedit window should be shown, hide renderer.
+  if (!hasCandidates && !showPreedit) {
     rendererCommand_.set_visible(false);
+    rendererCommand_.set_show_preedit_window(false);
     mozcRenderer_->ExecCommand(rendererCommand_);
     return;
   }
 
-  // The candidate window position is not recalculated if the
-  // candidate already appears on the screen.  Therefore, if a user
-  // moves client application window by mouse, candidate window won't
-  // follow the move of window.  This is done because:
+  rendererCommand_.set_show_preedit_window(showPreedit);
+
+  // The window position is not recalculated if the renderer already
+  // appears on the screen.  Therefore, if a user moves the client
+  // application window by mouse, the window won't follow the move.
+  // This is done because:
   //  - some applications like Emacs or Google Chrome don't return the
   //    cursor position correctly.  The candidate window moves
-  //    frequently with those application, which irritates users.
+  //    frequently with those applications, which irritates users.
   //  - Kotoeri does this too.
   if (rendererCommand_.visible()) {
-    // Call ExecCommand anyway to update other information like candidate words.
+    // Call ExecCommand anyway to update other information like candidate words and preedit.
     mozcRenderer_->ExecCommand(rendererCommand_);
     return;
   }
 
   rendererCommand_.set_visible(true);
 
-  NSRect preeditRect = NSZeroRect;
-  const int32_t position = rendererCommand_.output().candidate_window().position();
-  // Some applications throws error when we call attributesForCharacterIndex.
-  DLOG(INFO) << "attributesForCharacterIndex: " << position;
-  @try {
-    NSDictionary *clientData = [[self client] attributesForCharacterIndex:position
-                                                      lineHeightRectangle:&preeditRect];
-
-    // IMKBaseline: Left-bottom of the composition.
-    NSPoint baseline = [clientData[@"IMKBaseline"] pointValue];
-    // IMKTextOrientation: 0: vertical writing, 1: horizontal writing.
-    // IMKLineHeight: Height of the composition (in horizontal writing).
-    // NSFont: Font information of the composition.
-    // IMKLineAscent: Not sure. A float number. (e.g. 9.240234)
-
-    const int right_offset = preeditRect.size.width;
-    const int top_offset = -preeditRect.size.height;
-
-    RendererCommand::Rectangle *rect = rendererCommand_.mutable_preedit_rectangle();
-    rect->set_left(baseline.x);
-    rect->set_right(baseline.x + right_offset);
-    rect->set_top(baseline.y + top_offset);
-    rect->set_bottom(baseline.y);
-
-  } @catch (NSException *exception) {
-    LOG(ERROR) << "Exception from [" << clientBundle_ << "] " << [[exception name] UTF8String]
-               << "," << [[exception reason] UTF8String];
+  int32_t position = 0;
+  if (hasCandidates) {
+    position = rendererCommand_.output().candidate_window().position();
+  } else if (rendererCommand_.output().preedit().has_highlighted_position()) {
+    position = rendererCommand_.output().preedit().highlighted_position();
   }
+  [self updatePreeditRectangleForPosition:position];
 
   mozcRenderer_->ExecCommand(rendererCommand_);
 }
@@ -982,6 +1141,29 @@ bool CanSurroundingText(absl::string_view bundle_id) {
 
 - (IBAction)aboutDialogClicked:(id)sender {
   MacProcess::LaunchMozcTool("about_dialog");
+}
+
+- (IBAction)preeditWindowModeAutoClicked:(id)sender {
+  mozc::mac::SavePreeditWindowMode(mozc::mac::PreeditWindowMode::kAuto,
+                                   preeditWindowDefaultsForTest_);
+  [self delayedUpdateCandidates];
+}
+
+- (IBAction)preeditWindowModeAlwaysClicked:(id)sender {
+  mozc::mac::SavePreeditWindowMode(mozc::mac::PreeditWindowMode::kAlways,
+                                   preeditWindowDefaultsForTest_);
+  [self delayedUpdateCandidates];
+}
+
+- (IBAction)preeditWindowModeOffClicked:(id)sender {
+  mozc::mac::SavePreeditWindowMode(mozc::mac::PreeditWindowMode::kOff,
+                                   preeditWindowDefaultsForTest_);
+  [self delayedUpdateCandidates];
+}
+
+- (IBAction)preeditWindowToggleCurrentAppClicked:(id)sender {
+  mozc::mac::TogglePreeditWindowForBundle(clientBundle_, preeditWindowDefaultsForTest_);
+  [self delayedUpdateCandidates];
 }
 
 + (void)setGlobalRendererReceiver:(RendererReceiver *)rendererReceiver {

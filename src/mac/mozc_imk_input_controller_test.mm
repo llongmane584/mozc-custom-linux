@@ -33,6 +33,7 @@
 #import <Foundation/Foundation.h>
 
 #import "mac/KeyCodeMap.h"
+#import "mac/preedit_window_config.h"
 
 #include <objc/objc-class.h>
 
@@ -246,6 +247,11 @@ class MozcImkInputControllerTest : public testing::Test {
     method_setImplementation(method, reinterpret_cast<IMP>(openURL_test));
     gOpenURLCount = 0;
 
+    defaults_suite_name_ = [NSString
+        stringWithFormat:@"org.mozc.test.controller.%@", [[NSUUID UUID] UUIDString]];
+    test_defaults_ = [[NSUserDefaults alloc] initWithSuiteName:defaults_suite_name_];
+    [test_defaults_ removePersistentDomainForName:defaults_suite_name_];
+
     SetUpController();
   }
 
@@ -257,6 +263,9 @@ class MozcImkInputControllerTest : public testing::Test {
     mock_server_ = nil;
     mock_client_ = nil;
     controller_ = nil;
+    [test_defaults_ removePersistentDomainForName:defaults_suite_name_];
+    test_defaults_ = nil;
+    defaults_suite_name_ = nil;
   }
 
   void SetUpController() {
@@ -264,6 +273,7 @@ class MozcImkInputControllerTest : public testing::Test {
     controller_ = [[MozcImkInputController alloc] initWithServer:nil
                                                         delegate:nil
                                                           client:mock_client_];
+    controller_.preeditWindowDefaultsForTest = test_defaults_;
     mock_server_.expectedController = controller_;
     auto mock_mozc_client = std::make_unique<mozc::client::ClientMock>();
     mock_mozc_client_ = mock_mozc_client.get();
@@ -282,11 +292,13 @@ class MozcImkInputControllerTest : public testing::Test {
   client::ClientMock *mock_mozc_client_;
   MockClient *mock_client_;
   const MockRenderer *mock_renderer_;
+  NSUserDefaults *test_defaults_;
 
   MozcImkInputController *controller_;
 
  private:
   MockIMKServer *mock_server_;
+  NSString *defaults_suite_name_;
 };
 
 // Because preedit has NSMarkedClauseSegment attribute which has to
@@ -814,6 +826,87 @@ TEST_F(MozcImkInputControllerTest, fillSurroundingContext) {
   EXPECT_EQ(context.preceding_text(), "012");
   EXPECT_EQ([mock_client_ getCounter:"selectedRange"], 4);
   EXPECT_EQ([mock_client_ getCounter:"markedRange"], 0);
+}
+
+TEST_F(MozcImkInputControllerTest, FloatingPreeditWindowShownForTerminalWithoutCandidates) {
+  ResetClientBundleIdentifier(@"com.mitchellh.ghostty");
+
+  commands::Output output;
+  commands::Preedit *preedit = output.mutable_preedit();
+  preedit->set_cursor(2);
+  commands::Preedit::Segment *seg = preedit->add_segment();
+  seg->set_annotation(commands::Preedit::Segment::HIGHLIGHT);
+  seg->set_value("日本語");
+  seg->set_value_length(3);
+
+  mock_client_.expectedCursor = NSMakeRect(100, 200, 1, 16);
+  mock_client_.expectedAttributes =
+      @{@"IMKBaseline" : [NSValue valueWithPoint:NSMakePoint(100, 500)]};
+
+  [controller_ updateCandidates:&output];
+  [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+
+  EXPECT_EQ(mock_renderer_->counter_ExecCommand(), 1);
+  EXPECT_TRUE(mock_renderer_->CalledCommand().visible());
+  EXPECT_TRUE(mock_renderer_->CalledCommand().show_preedit_window());
+  EXPECT_EQ(mock_renderer_->CalledCommand().preedit_rectangle().left(), 100);
+  EXPECT_EQ(mock_renderer_->CalledCommand().preedit_rectangle().top(), 484);
+  EXPECT_EQ(mock_renderer_->CalledCommand().preedit_rectangle().bottom(), 500);
+
+  // Turning mode off hides the floating preedit window immediately.
+  [controller_ preeditWindowModeOffClicked:nil];
+  EXPECT_EQ(mock_renderer_->counter_ExecCommand(), 2);
+  EXPECT_FALSE(mock_renderer_->CalledCommand().visible());
+  EXPECT_FALSE(mock_renderer_->CalledCommand().show_preedit_window());
+
+  // Turning mode back to auto shows it again.
+  [controller_ preeditWindowModeAutoClicked:nil];
+  EXPECT_EQ(mock_renderer_->counter_ExecCommand(), 3);
+  EXPECT_TRUE(mock_renderer_->CalledCommand().visible());
+  EXPECT_TRUE(mock_renderer_->CalledCommand().show_preedit_window());
+
+  // Clearing preedit hides renderer.
+  output.Clear();
+  [controller_ updateCandidates:&output];
+  [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+  EXPECT_FALSE(mock_renderer_->CalledCommand().visible());
+  EXPECT_FALSE(mock_renderer_->CalledCommand().show_preedit_window());
+}
+
+TEST_F(MozcImkInputControllerTest, FloatingPreeditWindowNotShownForNonTargetAppInAutoMode) {
+  ResetClientBundleIdentifier(@"com.apple.Safari");
+
+  commands::Output output;
+  commands::Preedit *preedit = output.mutable_preedit();
+  preedit->set_cursor(1);
+  commands::Preedit::Segment *seg = preedit->add_segment();
+  seg->set_annotation(commands::Preedit::Segment::UNDERLINE);
+  seg->set_value("あ");
+  seg->set_value_length(1);
+
+  mock_client_.expectedCursor = NSMakeRect(100, 200, 1, 16);
+  mock_client_.expectedAttributes =
+      @{@"IMKBaseline" : [NSValue valueWithPoint:NSMakePoint(100, 500)]};
+
+  [controller_ updateCandidates:&output];
+  [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+  EXPECT_FALSE(mock_renderer_->CalledCommand().visible());
+  EXPECT_FALSE(mock_renderer_->CalledCommand().show_preedit_window());
+
+  // Toggling current app enables floating preedit for Safari immediately.
+  [controller_ preeditWindowToggleCurrentAppClicked:nil];
+  EXPECT_TRUE(mock_renderer_->CalledCommand().visible());
+  EXPECT_TRUE(mock_renderer_->CalledCommand().show_preedit_window());
+
+  // Toggling again disables it immediately.
+  [controller_ preeditWindowToggleCurrentAppClicked:nil];
+  EXPECT_FALSE(mock_renderer_->CalledCommand().visible());
+  EXPECT_FALSE(mock_renderer_->CalledCommand().show_preedit_window());
+
+  // Switching to Always On shows it for Safari.
+  [controller_ preeditWindowModeAlwaysClicked:nil];
+  EXPECT_TRUE(mock_renderer_->CalledCommand().visible());
+  EXPECT_TRUE(mock_renderer_->CalledCommand().show_preedit_window());
 }
 
 }  // namespace
