@@ -170,6 +170,7 @@ mozc_objc_library(
     deps = [
         ":common",
         ":keycode_map",
+        ":preedit_window_config",
         ":renderer_receiver",
         "//base:const",
         "//base:process",
@@ -190,6 +191,26 @@ mozc_objc_library(
     ],
 )
 
+mozc_objc_library(
+    name = "preedit_window_config",
+    srcs = ["preedit_window_config.mm"],
+    hdrs = ["preedit_window_config.h"],
+    sdk_frameworks = ["Foundation"],
+    deps = [
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+mozc_objc_test(
+    name = "preedit_window_config_test",
+    size = "small",
+    srcs = ["preedit_window_config_test.mm"],
+    deps = [
+        ":preedit_window_config",
+        "//testing:gunit_main_objc",
+    ],
+)
+
 mozc_objc_test(
     name = "mozc_imk_input_controller_test",
     size = "small",
@@ -197,6 +218,7 @@ mozc_objc_test(
     deps = [
         ":keycode_map",
         ":mozc_imk_input_controller",
+        ":preedit_window_config",
         "//base/mac:mac_util",
         "//client:client_mock",
         "//protocol:candidate_window_cc_proto",

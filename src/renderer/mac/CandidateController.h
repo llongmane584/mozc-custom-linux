@@ -42,6 +42,7 @@ namespace renderer {
 namespace mac {
 class CandidateWindow;
 class InfolistWindow;
+class PreeditWindow;
 
 // CandidateController implements the renderer interface for Mac.  For
 // the detailed information of renderer interface, see
@@ -60,16 +61,17 @@ class CandidateController : public RendererInterface {
 
  private:
   // Relocate windows to prevent overlaps.
-  void AlignWindows();
+  void AlignWindows(bool preedit_visible, bool candidate_visible);
 
-  // We don't use std::unique_ptr<> for those two pointers because we don't
+  // We don't use std::unique_ptr<> for those pointers because we don't
   // want to include CandidateWindow.h when the user of this class
-  // includes this file.  Because CandidateWindow.h and InfolistWindow.h are in
-  // Objective-C++, the user file must be .mm files if we use
-  // std::unique_ptr<>.
+  // includes this file.  Because CandidateWindow.h, InfolistWindow.h, and
+  // PreeditWindow.h are in Objective-C++, the user file must be .mm files if
+  // we use std::unique_ptr<>.
   CandidateWindow *candidate_window_;
   CandidateWindow *cascading_window_;
   InfolistWindow *infolist_window_;
+  PreeditWindow *preedit_window_;
   mozc::commands::RendererCommand command_;
 };
 

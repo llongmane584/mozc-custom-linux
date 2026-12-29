@@ -100,8 +100,18 @@
   /** |imkClientForTest_| holds the reference to the client object for unit test. */
   id imkClientForTest_;
 
+  /** |preeditWindowDefaultsForTest_| overrides NSUserDefaults in unit tests when non-nil. */
+  NSUserDefaults *preeditWindowDefaultsForTest_;
+
   /** |menu_| is the NSMenu to be shown in the pulldown menu-list of the IME. */
   IBOutlet NSMenu *menu_;
+
+  /** Dynamic submenu items for toggling the floating preedit window. */
+  NSMenuItem *preeditWindowMenuRoot_;
+  NSMenuItem *preeditWindowAutoItem_;
+  NSMenuItem *preeditWindowAlwaysItem_;
+  NSMenuItem *preeditWindowOffItem_;
+  NSMenuItem *preeditWindowToggleAppItem_;
 }
 
 /** These are externally accessible to achieve tests. */
@@ -113,6 +123,7 @@
 @property(readonly) const mozc::commands::RendererCommand &rendererCommand;
 @property(readwrite, assign) NSRange replacementRange;
 @property(readwrite, retain) id imkClientForTest;
+@property(readwrite, retain) NSUserDefaults *preeditWindowDefaultsForTest;
 
 /** Sets the RendererReceiver used by all instances of the controller.
  * the RendererReceiver is a singleton object used as a proxy to receive messages from
@@ -151,6 +162,12 @@
  * @param sender The sender of this request (unused).
  */
 - (IBAction)aboutDialogClicked:(id)sender;
+
+/** Menu actions for controlling the floating preedit window mode. */
+- (IBAction)preeditWindowModeAutoClicked:(id)sender;
+- (IBAction)preeditWindowModeAlwaysClicked:(id)sender;
+- (IBAction)preeditWindowModeOffClicked:(id)sender;
+- (IBAction)preeditWindowToggleCurrentAppClicked:(id)sender;
 
 /** Sets the ClientInterface to use in the controller.
  *

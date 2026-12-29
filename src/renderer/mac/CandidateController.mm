@@ -34,6 +34,7 @@
 #include "renderer/mac/CandidateController.h"
 #include "renderer/mac/CandidateWindow.h"
 #include "renderer/mac/InfolistWindow.h"
+#include "renderer/mac/PreeditWindow.h"
 #include "renderer/mac/mac_view_util.h"
 #include "renderer/table_layout.h"
 #include "renderer/window_util.h"
@@ -48,6 +49,8 @@ namespace mac {
 namespace {
 const int kHideWindowDelay = 500;  // msec
 const int kWindowMargin = 10;      // pixel
+const int kPreeditWindowMargin = 4;  // pixel
+const int kPreeditCandidateGap = 4;  // pixel
 
 // In Cocoa's coordinate system the origin point is left-bottom and the Y-axis
 // points up. But in Mozc's coordinate system the Y-axis points down. So we use
@@ -107,18 +110,21 @@ int GetBaseScreenHeight() {
 CandidateController::CandidateController()
     : candidate_window_(new mac::CandidateWindow),
       cascading_window_(new mac::CandidateWindow),
-      infolist_window_(new mac::InfolistWindow) {
+      infolist_window_(new mac::InfolistWindow),
+      preedit_window_(new mac::PreeditWindow) {
   candidate_window_->SetWindowLevel(NSPopUpMenuWindowLevel);
   // Cascading window should be over the normal candidate window.
   cascading_window_->SetWindowLevel(NSPopUpMenuWindowLevel + 1);
   // Infolist window should be under the normal candidate window.
   infolist_window_->SetWindowLevel(NSPopUpMenuWindowLevel - 1);
+  preedit_window_->SetWindowLevel(NSPopUpMenuWindowLevel);
 }
 
 CandidateController::~CandidateController() {
   delete candidate_window_;
   delete cascading_window_;
   delete infolist_window_;
+  delete preedit_window_;
 }
 
 bool CandidateController::Activate() {
@@ -140,39 +146,62 @@ bool CandidateController::ExecCommand(const RendererCommand &command) {
   }
   command_.CopyFrom(command);
 
-  if (!command_.visible()) {
+  const bool preedit_visible = command_.show_preedit_window() && command_.output().has_preedit() &&
+                               command_.output().preedit().segment_size() > 0;
+  const bool candidate_visible = command_.output().has_candidate_window() &&
+                                 command_.output().candidate_window().candidate_size() > 0;
+
+  if (!command_.visible() || (!preedit_visible && !candidate_visible)) {
+    preedit_window_->Hide();
     candidate_window_->Hide();
     cascading_window_->Hide();
     infolist_window_->Hide();
     return true;
   }
 
-  candidate_window_->SetCandidateWindow(command_.output().candidate_window());
+  if (preedit_visible) {
+    preedit_window_->SetPreedit(command_.output().preedit());
+  }
 
   bool cascading_visible = false;
-  if (command_.output().has_candidate_window() &&
-      command_.output().candidate_window().has_sub_candidate_window()) {
-    cascading_window_->SetCandidateWindow(command_.output().candidate_window().sub_candidate_window());
-    cascading_visible = true;
-  }
-
   bool infolist_visible = false;
-  if (command_.output().has_candidate_window() &&
-      command_.output().candidate_window().has_usages() &&
-      command_.output().candidate_window().usages().information_size() > 0) {
-    infolist_window_->SetCandidateWindow(command_.output().candidate_window());
-    infolist_visible = true;
+  if (candidate_visible) {
+    candidate_window_->SetCandidateWindow(command_.output().candidate_window());
+
+    if (command_.output().candidate_window().has_sub_candidate_window()) {
+      cascading_window_->SetCandidateWindow(
+          command_.output().candidate_window().sub_candidate_window());
+      cascading_visible = true;
+    }
+
+    if (command_.output().candidate_window().has_usages() &&
+        command_.output().candidate_window().usages().information_size() > 0) {
+      infolist_window_->SetCandidateWindow(command_.output().candidate_window());
+      infolist_visible = true;
+    }
   }
 
-  AlignWindows();
-  candidate_window_->Show();
+  AlignWindows(preedit_visible, candidate_visible);
+
+  if (preedit_visible) {
+    preedit_window_->Show();
+  } else {
+    preedit_window_->Hide();
+  }
+
+  if (candidate_visible) {
+    candidate_window_->Show();
+  } else {
+    candidate_window_->Hide();
+  }
+
   if (cascading_visible) {
     cascading_window_->Show();
   } else {
     cascading_window_->Hide();
   }
 
-  if (infolist_visible && !cascading_visible) {
+  if (candidate_visible && infolist_visible && !cascading_visible) {
     const commands::CandidateWindow &candidate_window = command_.output().candidate_window();
     if (candidate_window.has_focused_index() && candidate_window.candidate_size() > 0) {
       const int focused_row =
@@ -194,8 +223,8 @@ bool CandidateController::ExecCommand(const RendererCommand &command) {
   return true;
 }
 
-void CandidateController::AlignWindows() {
-  // If candidate window is not visible, we do nothing for aligning.
+void CandidateController::AlignWindows(bool preedit_visible, bool candidate_visible) {
+  // If preedit rectangle is missing, we cannot align windows.
   if (!command_.has_preedit_rectangle()) {
     return;
   }
@@ -216,30 +245,65 @@ void CandidateController::AlignWindows() {
   // in MozcImkInputController as a proper way.
   const bool is_vertical = (preedit_size.height < preedit_size.width);
 
-  // Expand the rect size to make a margin to the candidate window.
-  if (is_vertical) {
-    // Adjust the margin to the candidate window in the right side.
-    preedit_rect.DeflateRect(0, 0, -kWindowMargin, 0);  // (dx, dy, dw, dh)
-  } else {
-    // Adjust the margin to the candidate window in the upper side.
-    preedit_rect.DeflateRect(0, -kWindowMargin, 0, 0);  // (dx, dy, dw, dh)
-  }
-
   // Find out the nearest display.
   const mozc::Rect display_rect = GetNearestDisplayRect(preedit_rect);
 
-  // Align candidate window.
-  // Initialize the position.  We use (left, bottom) of preedit as
-  // the top-left position of the window because we want to show the
-  // window just below of the preedit.
-  const TableLayout *candidate_layout = candidate_window_->GetTableLayout();
-  const mozc::Point candidate_zero_point(
-      candidate_layout->GetColumnRect(kColumnCandidate).Left(), 0);
+  mozc::Rect floating_preedit_rect;
+  mozc::Rect preedit_anchor_rect = preedit_rect;
+  if (preedit_visible) {
+    if (is_vertical) {
+      preedit_anchor_rect.DeflateRect(-kPreeditWindowMargin, 0, -kPreeditWindowMargin, 0);
+    } else {
+      preedit_anchor_rect.DeflateRect(0, -kPreeditWindowMargin, 0, -kPreeditWindowMargin);
+    }
+    floating_preedit_rect = WindowUtil::GetWindowRectForPreeditWindow(
+        preedit_anchor_rect, preedit_window_->GetWindowSize(), display_rect, is_vertical);
+    preedit_window_->MoveWindow(OriginPointInCocoaCoord(floating_preedit_rect));
+  }
 
-  const mozc::Point target_point(preedit_rect.Left(), preedit_rect.Bottom());
-  const mozc::Rect candidate_rect = WindowUtil::GetWindowRectForMainWindowFromTargetPointAndPreedit(
-      target_point, preedit_rect, candidate_window_->GetWindowSize(), candidate_zero_point,
-      display_rect, is_vertical);
+  if (!candidate_visible) {
+    return;
+  }
+
+  // Align candidate window.
+  const TableLayout *candidate_layout = candidate_window_->GetTableLayout();
+  mozc::Rect candidate_rect;
+  if (preedit_visible) {
+    // Place the candidate window adjacent to the union of the cursor anchor
+    // and floating preedit window so neither is obscured.
+    mozc::Rect exclusion_rect = WindowUtil::UnionRect(preedit_anchor_rect, floating_preedit_rect);
+    if (is_vertical) {
+      exclusion_rect.DeflateRect(-kPreeditCandidateGap, 0, -kPreeditCandidateGap, 0);
+    } else {
+      exclusion_rect.DeflateRect(0, -kPreeditCandidateGap, 0, -kPreeditCandidateGap);
+    }
+    const mozc::Point target_point =
+        is_vertical ? mozc::Point(exclusion_rect.Left(), floating_preedit_rect.Top())
+                    : mozc::Point(floating_preedit_rect.Left(), exclusion_rect.Bottom());
+    candidate_rect = WindowUtil::GetWindowRectForMainWindowFromTargetPointAndPreedit(
+        target_point, exclusion_rect, candidate_window_->GetWindowSize(), mozc::Point(0, 0),
+        display_rect, is_vertical);
+  } else {
+    // Expand the rect size to make a margin to the candidate window.
+    if (is_vertical) {
+      // Adjust the margin to the candidate window in the right side.
+      preedit_rect.DeflateRect(0, 0, -kWindowMargin, 0);  // (dx, dy, dw, dh)
+    } else {
+      // Adjust the margin to the candidate window in the upper side.
+      preedit_rect.DeflateRect(0, -kWindowMargin, 0, 0);  // (dx, dy, dw, dh)
+    }
+
+    // Initialize the position.  We use (left, bottom) of preedit as
+    // the top-left position of the window because we want to show the
+    // window just below of the preedit.
+    const mozc::Point candidate_zero_point(
+        candidate_layout->GetColumnRect(kColumnCandidate).Left(), 0);
+
+    const mozc::Point target_point(preedit_rect.Left(), preedit_rect.Bottom());
+    candidate_rect = WindowUtil::GetWindowRectForMainWindowFromTargetPointAndPreedit(
+        target_point, preedit_rect, candidate_window_->GetWindowSize(), candidate_zero_point,
+        display_rect, is_vertical);
+  }
   candidate_window_->MoveWindow(OriginPointInCocoaCoord(candidate_rect));
 
   // Align infolist window

@@ -93,6 +93,11 @@ class MacUtil {
   static bool GetFrontmostWindowNameAndOwner(std::string *name,
                                              std::string *owner);
 
+  // Gets the screen bounds (in Quartz global display coordinates: top-left
+  // origin, Y downward) of the frontmost normal window.
+  // Returns false if no suitable frontmost window is found.
+  static bool GetFrontmostWindowBounds(int *x, int *y, int *width, int *height);
+
   // Returns true when Mozc's suggestion UI is expected to be suppressed on
   // the window specified by |name| and |owner|.
   static bool IsSuppressSuggestionWindow(const std::string &name,

@@ -157,4 +157,7 @@ message RendererCommand {
   }
 
   optional ApplicationInfo application_info = 5;
+
+  // Whether to display the floating preedit window (used on macOS).
+  optional bool show_preedit_window = 6 [default = false];
 }

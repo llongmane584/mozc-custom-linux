@@ -236,5 +236,64 @@ TEST_F(WindowUtilTest, MonitorErrors) {
   EXPECT_EQ(result.Top(), 32);
 }
 
+TEST_F(WindowUtilTest, PreeditWindowHorizontalAndUnionNoOverlap) {
+  const Rect working_area(0, 0, 1000, 800);
+  const Size preedit_win_size(180, 32);
+  const Size candidate_win_size(220, 160);
+
+  // Middle of the screen: preedit window below cursor, candidate below preedit.
+  const Rect cursor_mid(100, 300, 1, 20);
+  const Rect preedit_mid = WindowUtil::GetWindowRectForPreeditWindow(
+      cursor_mid, preedit_win_size, working_area, false);
+  EXPECT_EQ(preedit_mid.Left(), 100);
+  EXPECT_EQ(preedit_mid.Top(), 320);
+
+  Rect exclusion_mid = WindowUtil::UnionRect(cursor_mid, preedit_mid);
+  exclusion_mid.DeflateRect(0, -4, 0, -4);
+  const Rect cand_mid =
+      WindowUtil::GetWindowRectForMainWindowFromTargetPointAndPreedit(
+          Point(preedit_mid.Left(), exclusion_mid.Bottom()), exclusion_mid,
+          candidate_win_size, Point(0, 0), working_area, false);
+  EXPECT_EQ(cand_mid.Left(), 100);
+  EXPECT_EQ(cand_mid.Top(), preedit_mid.Bottom() + 4);
+
+  // Bottom of the screen (e.g. CLI prompt at terminal bottom):
+  // preedit window flips above cursor, candidate flips above preedit.
+  const Rect cursor_bottom(100, 775, 1, 20);
+  const Rect preedit_bottom = WindowUtil::GetWindowRectForPreeditWindow(
+      cursor_bottom, preedit_win_size, working_area, false);
+  EXPECT_EQ(preedit_bottom.Left(), 100);
+  EXPECT_EQ(preedit_bottom.Bottom(), cursor_bottom.Top());
+
+  Rect exclusion_bottom = WindowUtil::UnionRect(cursor_bottom, preedit_bottom);
+  exclusion_bottom.DeflateRect(0, -4, 0, -4);
+  const Rect cand_bottom =
+      WindowUtil::GetWindowRectForMainWindowFromTargetPointAndPreedit(
+          Point(preedit_bottom.Left(), exclusion_bottom.Bottom()),
+          exclusion_bottom, candidate_win_size, Point(0, 0), working_area,
+          false);
+  EXPECT_EQ(cand_bottom.Left(), 100);
+  EXPECT_EQ(cand_bottom.Bottom(), preedit_bottom.Top() - 4);
+}
+
+TEST_F(WindowUtilTest, PreeditWindowVerticalAndClamping) {
+  const Rect working_area(0, 0, 500, 400);
+  const Size preedit_win_size(120, 32);
+
+  // Horizontal clamping near right edge.
+  const Rect cursor_right(450, 100, 1, 20);
+  const Rect clamped = WindowUtil::GetWindowRectForPreeditWindow(
+      cursor_right, preedit_win_size, working_area, false);
+  EXPECT_EQ(clamped.Right(), 500);
+  EXPECT_EQ(clamped.Top(), 120);
+
+  // Vertical writing: flips to left when near right edge.
+  const Rect cursor_v(420, 100, 20, 10);
+  const Rect preedit_v = WindowUtil::GetWindowRectForPreeditWindow(
+      cursor_v, preedit_win_size, working_area, true);
+  EXPECT_EQ(preedit_v.Right(), cursor_v.Left());
+  EXPECT_EQ(preedit_v.Top(), 100);
+}
+
 }  // namespace renderer
 }  // namespace mozc

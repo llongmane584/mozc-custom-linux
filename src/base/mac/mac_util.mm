@@ -348,6 +348,53 @@ bool MacUtil::GetFrontmostWindowNameAndOwner(std::string *name, std::string *own
   return false;
 }
 
+bool MacUtil::GetFrontmostWindowBounds(int *x, int *y, int *width, int *height) {
+  DCHECK(x);
+  DCHECK(y);
+  DCHECK(width);
+  DCHECK(height);
+  scoped_cftyperef<CFArrayRef> window_list(::CGWindowListCopyWindowInfo(
+      kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+  if (window_list.get() == nullptr) {
+    return false;
+  }
+  const CFIndex window_count = CFArrayGetCount(window_list.get());
+  for (CFIndex i = 0; i < window_count; ++i) {
+    const NSDictionary *window_data =
+        static_cast<const NSDictionary *>(CFArrayGetValueAtIndex(window_list.get(), i));
+    if ([[window_data objectForKey:(id)kCGWindowSharingState] intValue] == kCGWindowSharingNone) {
+      continue;
+    }
+    NSNumber *window_layer = [window_data objectForKey:(id)kCGWindowLayer];
+    if (window_layer == nil || [window_layer intValue] != kCGNormalWindowLevel) {
+      continue;
+    }
+    NSString *window_name = [window_data objectForKey:(id)kCGWindowName];
+    NSString *owner_name = [window_data objectForKey:(id)kCGWindowOwnerName];
+    if (window_name != nil && owner_name != nil && [window_name isEqualToString:@""] &&
+        [owner_name isEqualToString:@"Google Chrome"]) {
+      continue;
+    }
+    NSDictionary *bounds_dict = [window_data objectForKey:(id)kCGWindowBounds];
+    if (bounds_dict == nil) {
+      continue;
+    }
+    CGRect bounds = CGRectZero;
+    if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds_dict, &bounds)) {
+      continue;
+    }
+    if (bounds.size.width <= 0 || bounds.size.height <= 0) {
+      continue;
+    }
+    *x = static_cast<int>(bounds.origin.x);
+    *y = static_cast<int>(bounds.origin.y);
+    *width = static_cast<int>(bounds.size.width);
+    *height = static_cast<int>(bounds.size.height);
+    return true;
+  }
+  return false;
+}
+
 bool MacUtil::IsSuppressSuggestionWindow(const std::string &name, const std::string &owner) {
   // TODO(horo): Make a function to check the name, then share it with the
   //             Windows client.

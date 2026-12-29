@@ -91,6 +91,17 @@ class WindowUtil {
   static Rect GetWindowRectForInfolistWindow(const Size& window_size,
                                              const Rect& candidate_rect,
                                              const Rect& working_area);
+
+  // Returns the appropriate floating preedit window position in the screen
+  // coordinate, placed adjacent to |preedit_rect| (below/right if space
+  // permits, otherwise above/left) and clamped within |working_area|.
+  static Rect GetWindowRectForPreeditWindow(const Rect& preedit_rect,
+                                            const Size& window_size,
+                                            const Rect& working_area,
+                                            bool vertical);
+
+  // Returns the bounding rectangle containing both |lhs| and |rhs|.
+  static Rect UnionRect(const Rect& lhs, const Rect& rhs);
 };
 }  // namespace renderer
 }  // namespace mozc
