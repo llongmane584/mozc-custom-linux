@@ -82,6 +82,8 @@ TEST_F(PreeditWindowConfigTest, DefaultTargetBundles) {
   EXPECT_TRUE(IsDefaultPreeditWindowTargetBundle("com.microsoft.VSCode"));
   EXPECT_TRUE(IsDefaultPreeditWindowTargetBundle("com.todesktop.230313mzl4w4u92"));
   EXPECT_TRUE(IsDefaultPreeditWindowTargetBundle("com.google.antigravity"));
+  EXPECT_TRUE(IsDefaultPreeditWindowTargetBundle("com.google.android.studio"));
+  EXPECT_TRUE(IsDefaultPreeditWindowTargetBundle("com.google.android.studio-EAP"));
   EXPECT_TRUE(IsDefaultPreeditWindowTargetBundle("dev.zed.Zed"));
 
   EXPECT_FALSE(IsDefaultPreeditWindowTargetBundle(""));

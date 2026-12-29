@@ -14,7 +14,7 @@
 
 ## メニューバーからの切替
 
-メニューバーの Mozc メニュー内にある **「フローティング変換表示（Floating Preedit Window）」** サブメニューから即時切替できます。
+メニューバーの Mozc メニュー内の **「フローティング変換表示（Floating Preedit Window）」** セクションから即時切替できます。
 
 - **自動（ターミナル・IDE）**（既定）: 対象アプリでのみ自動表示
 - **常に表示**: すべてのアプリで表示
@@ -24,7 +24,7 @@
 ## 既定の対象アプリ（自動モード）
 
 - **ターミナル**: Terminal.app, iTerm2, Ghostty, WezTerm, Alacritty, Kitty, Warp, Hyper, Tabby, Rio, cmux
-- **IDE / 統合ターミナル**: VS Code, VS Code Insiders, Cursor, Windsurf, Antigravity, Zed
+- **IDE / 統合ターミナル**: VS Code, VS Code Insiders, Cursor, Windsurf, Antigravity, Android Studio, Zed
 
 ## `defaults` コマンドによるカスタマイズ
 

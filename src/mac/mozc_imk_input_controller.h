@@ -51,7 +51,7 @@
  * For the detail of IMKInputController itself, see the ADC document
  * http://developer.apple.com/documentation/Cocoa/Reference/IMKInputController_Class/
  */
-@interface MozcImkInputController : IMKInputController <ControllerCallback> {
+@interface MozcImkInputController : IMKInputController <ControllerCallback, NSMenuItemValidation> {
  @private
   /** Instance variables are all strong references. */
 
@@ -106,8 +106,8 @@
   /** |menu_| is the NSMenu to be shown in the pulldown menu-list of the IME. */
   IBOutlet NSMenu *menu_;
 
-  /** Dynamic submenu items for toggling the floating preedit window. */
-  NSMenuItem *preeditWindowMenuRoot_;
+  /** Dynamic top-level menu items for toggling the floating preedit window. */
+  NSMenuItem *preeditWindowHeaderItem_;
   NSMenuItem *preeditWindowAutoItem_;
   NSMenuItem *preeditWindowAlwaysItem_;
   NSMenuItem *preeditWindowOffItem_;

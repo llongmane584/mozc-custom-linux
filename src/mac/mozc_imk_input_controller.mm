@@ -231,7 +231,7 @@ bool CanSurroundingText(absl::string_view bundle_id) {
   lastKeyDownTime_ = 0;
   lastKeyCode_ = 0;
   preeditWindowDefaultsForTest_ = nil;
-  preeditWindowMenuRoot_ = nil;
+  preeditWindowHeaderItem_ = nil;
   preeditWindowAutoItem_ = nil;
   preeditWindowAlwaysItem_ = nil;
   preeditWindowOffItem_ = nil;
@@ -239,6 +239,7 @@ bool CanSurroundingText(absl::string_view bundle_id) {
 
   // We don't check the return value of NSBundle because it fails during tests.
   [[NSBundle mainBundle] loadNibNamed:@"Config" owner:self topLevelObjects:nil];
+  [self ensurePreeditWindowMenu];
   if (!originalString_ || !composedString_ || !mozcRenderer_ || !mozcClient_) {
     self = nil;
   } else {
@@ -267,7 +268,7 @@ bool CanSurroundingText(absl::string_view bundle_id) {
   composedString_ = nil;
   imkClientForTest_ = nil;
   preeditWindowDefaultsForTest_ = nil;
-  preeditWindowMenuRoot_ = nil;
+  preeditWindowHeaderItem_ = nil;
   preeditWindowAutoItem_ = nil;
   preeditWindowAlwaysItem_ = nil;
   preeditWindowOffItem_ = nil;
@@ -290,63 +291,60 @@ bool CanSurroundingText(absl::string_view bundle_id) {
 }
 
 - (void)ensurePreeditWindowMenu {
-  if (menu_ == nil || preeditWindowMenuRoot_ != nil) {
+  if (menu_ == nil || preeditWindowHeaderItem_ != nil) {
     return;
   }
   const BOOL isJa = [self isJapanesePreferredLanguage];
 
-  NSMenu *submenu = [[NSMenu alloc]
-      initWithTitle:isJa ? @"フローティング変換表示" : @"Floating Preedit Window"];
-  [submenu setAutoenablesItems:NO];
+  // InputMethodKit's modern server only validates and dispatches top-level menu actions, so keep
+  // all preedit window items at the top level instead of nesting them in a submenu.
+  [menu_ addItem:[NSMenuItem separatorItem]];
+
+  preeditWindowHeaderItem_ = [[NSMenuItem alloc]
+      initWithTitle:isJa ? @"フローティング変換表示" : @"Floating Preedit Window"
+             action:nil
+      keyEquivalent:@""];
+  [preeditWindowHeaderItem_ setEnabled:NO];
+  [menu_ addItem:preeditWindowHeaderItem_];
 
   preeditWindowAutoItem_ = [[NSMenuItem alloc]
       initWithTitle:isJa ? @"自動（ターミナル・IDE）" : @"Auto (Terminals & IDEs)"
              action:@selector(preeditWindowModeAutoClicked:)
       keyEquivalent:@""];
   [preeditWindowAutoItem_ setTarget:self];
-  [submenu addItem:preeditWindowAutoItem_];
+  [menu_ addItem:preeditWindowAutoItem_];
 
   preeditWindowAlwaysItem_ = [[NSMenuItem alloc]
       initWithTitle:isJa ? @"常に表示" : @"Always On"
              action:@selector(preeditWindowModeAlwaysClicked:)
       keyEquivalent:@""];
   [preeditWindowAlwaysItem_ setTarget:self];
-  [submenu addItem:preeditWindowAlwaysItem_];
+  [menu_ addItem:preeditWindowAlwaysItem_];
 
   preeditWindowOffItem_ = [[NSMenuItem alloc]
       initWithTitle:isJa ? @"オフ" : @"Off"
              action:@selector(preeditWindowModeOffClicked:)
       keyEquivalent:@""];
   [preeditWindowOffItem_ setTarget:self];
-  [submenu addItem:preeditWindowOffItem_];
-
-  [submenu addItem:[NSMenuItem separatorItem]];
+  [menu_ addItem:preeditWindowOffItem_];
 
   preeditWindowToggleAppItem_ = [[NSMenuItem alloc]
       initWithTitle:isJa ? @"自動モードの対象" : @"Auto-enable for Current App"
              action:@selector(preeditWindowToggleCurrentAppClicked:)
       keyEquivalent:@""];
   [preeditWindowToggleAppItem_ setTarget:self];
-  [submenu addItem:preeditWindowToggleAppItem_];
-
-  preeditWindowMenuRoot_ = [[NSMenuItem alloc]
-      initWithTitle:isJa ? @"フローティング変換表示" : @"Floating Preedit Window"
-             action:nil
-      keyEquivalent:@""];
-  [preeditWindowMenuRoot_ setSubmenu:submenu];
-
-  [menu_ addItem:[NSMenuItem separatorItem]];
-  [menu_ addItem:preeditWindowMenuRoot_];
+  [menu_ addItem:preeditWindowToggleAppItem_];
 }
 
 - (void)refreshPreeditWindowMenu {
-  if (preeditWindowMenuRoot_ == nil) {
+  if (preeditWindowHeaderItem_ == nil) {
     return;
   }
   const BOOL isJa = [self isJapanesePreferredLanguage];
   const mozc::mac::PreeditWindowMode mode =
       mozc::mac::LoadPreeditWindowMode(preeditWindowDefaultsForTest_);
 
+  [preeditWindowHeaderItem_ setEnabled:NO];
   [preeditWindowAutoItem_
       setState:(mode == mozc::mac::PreeditWindowMode::kAuto ? NSControlStateValueOn
                                                             : NSControlStateValueOff)];
@@ -362,18 +360,34 @@ bool CanSurroundingText(absl::string_view bundle_id) {
         setTitle:isJa ? @"自動モードの対象（アプリ未検出）"
                       : @"Auto-enable for Current App (Unknown)"];
     [preeditWindowToggleAppItem_ setState:NSControlStateValueOff];
+    [preeditWindowToggleAppItem_ setAction:nil];
     [preeditWindowToggleAppItem_ setEnabled:NO];
   } else {
     NSString *bundleStr = [NSString stringWithUTF8String:clientBundle_.c_str()];
     const bool enabledInAuto =
         mozc::mac::IsBundleEnabledInAutoMode(clientBundle_, preeditWindowDefaultsForTest_);
+    const BOOL canToggle = (mode == mozc::mac::PreeditWindowMode::kAuto);
     [preeditWindowToggleAppItem_
         setTitle:isJa ? [NSString stringWithFormat:@"自動モードの対象: %@", bundleStr]
                       : [NSString stringWithFormat:@"Auto-enable for %@", bundleStr]];
     [preeditWindowToggleAppItem_
         setState:(enabledInAuto ? NSControlStateValueOn : NSControlStateValueOff)];
-    [preeditWindowToggleAppItem_ setEnabled:(mode == mozc::mac::PreeditWindowMode::kAuto)];
+    [preeditWindowToggleAppItem_
+        setAction:(canToggle ? @selector(preeditWindowToggleCurrentAppClicked:) : nil)];
+    [preeditWindowToggleAppItem_ setEnabled:canToggle];
   }
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
+  if (menuItem == preeditWindowHeaderItem_) {
+    return NO;
+  }
+  if (menuItem == preeditWindowToggleAppItem_) {
+    const mozc::mac::PreeditWindowMode mode =
+        mozc::mac::LoadPreeditWindowMode(preeditWindowDefaultsForTest_);
+    return (mode == mozc::mac::PreeditWindowMode::kAuto) && !clientBundle_.empty();
+  }
+  return [menuItem action] != nil;
 }
 
 - (NSMenu *)menu {
