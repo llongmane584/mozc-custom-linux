@@ -529,6 +529,22 @@ test_pkg_validation_rejects_invalid_and_missing() {
   assert_contains "Step 'pkg-validate' failed" "$err"
 }
 
+# --- CI run lookup tests ---
+
+test_ci_no_successful_run_suggests_manual_dispatch() {
+  rt_run_cmd() {
+    shift 2
+    CMD_RC=0
+    CMD_STDOUT=""
+    CMD_STDERR=""
+  }
+  MOCK_WHICH_MAP=(gh /opt/homebrew/bin/gh)
+
+  run_main_captured install --from-ci --branch feat/test
+  assert_eq "1" "$RUN_RC"
+  assert_contains "gh workflow run macos.yaml --ref feat/test" "$RUN_ERR"
+}
+
 # --- CI cleanup tests ---
 
 test_ci_tmp_dir_cleaned_up_on_install_failure() {
@@ -662,6 +678,7 @@ run_test test_uninstall_dry_run_preserves_user_data
 run_test test_uninstall_purge_user_data_dry_run
 run_test test_uninstall_purge_user_data_decline_and_accept
 run_test test_pkg_validation_rejects_invalid_and_missing
+run_test test_ci_no_successful_run_suggests_manual_dispatch
 run_test test_ci_tmp_dir_cleaned_up_on_install_failure
 run_test test_doctor_ci_mode_no_python_required
 run_test test_doctor_build_mode_reports_missing_tools_without_python

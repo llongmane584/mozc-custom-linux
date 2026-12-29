@@ -38,7 +38,12 @@
 
 #### 2. GitHub Actions（`macos.yaml`）の成果物からインストール
 
+`macos.yaml` は push では起動しません。成果物が必要なときは、対象ブランチを push してから手動で実行し、成功を待ってからインストールしてください。
+
 ```bash
+# 対象ブランチの CI を手動で実行
+gh workflow run macos.yaml --ref <BRANCH>
+
 # 現在の Git ブランチの最新成功 run から自動選択してインストール
 ./scripts/mac/mozc_install.sh install --from-ci
 

@@ -1176,7 +1176,7 @@ acquire_pkg_from_ci() {
       fail_step "ci-run-list" \
         "No successful '${CI_WORKFLOW_FILE}' run found on branch '${resolved_branch}'." \
         "" \
-        "Specify another branch with --branch <BRANCH> or a specific run with --run-id <ID>."
+        "Start a run with: gh workflow run ${CI_WORKFLOW_FILE} --ref ${resolved_branch} (then retry after it succeeds), or specify --branch <BRANCH> / --run-id <ID>."
       return $?
     fi
     resolved_run_id="${run_fields[1]}"
