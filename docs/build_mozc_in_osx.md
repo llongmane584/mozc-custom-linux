@@ -32,6 +32,10 @@ section below about how to do cross build.
 💡 You can also download `Mozc.pkg` from GitHub Actions. Check
 [Build with GitHub Actions](#build-with-github-actions) for details.
 
+💡 For an automated macOS build, CI download, install, verification, and
+uninstall workflow in this repository, see
+[scripts/mac/README.md](../scripts/mac/README.md).
+
 ## Setup
 
 ### System Requirements

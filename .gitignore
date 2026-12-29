@@ -43,6 +43,8 @@ MODULE.bazel.lock
 /oss
 /src-*
 /src_*
+/tmp/
+/.venv/
 
 # Mozc build artifacts by Bazel (symbolic links)
 /src/bazel-bin
