@@ -363,6 +363,41 @@ mozc_cc_test(
     ],
 )
 
+mozc_cc_library(
+    name = "preedit_window_config",
+    srcs = ["preedit_window_config.cc"],
+    hdrs = ["preedit_window_config.h"],
+    tags = MOZC_TAGS.WIN_ONLY,
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = [
+        "//base:config_file_stream",
+        "//base:file_util",
+        "//base/win32:wide_char",
+        "//base/win32:win_sandbox",
+        "@com_google_absl//absl/log",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+mozc_cc_test(
+    name = "preedit_window_config_test",
+    srcs = ["preedit_window_config_test.cc"],
+    tags = MOZC_TAGS.WIN_ONLY,
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = [
+        ":preedit_window_config",
+        "//base:file_util",
+        "//base/win32:wide_char",
+        "//base/win32:win_sandbox",
+        "//testing:gunit_main",
+        "//testing:mozctest",
+        "@com_google_absl//absl/strings",
+        "@com_microsoft_wil//:wil",
+    ],
+)
+
 mozc_cc_win32_library(
     name = "input_dll",
     srcs = [
