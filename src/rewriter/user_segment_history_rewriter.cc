@@ -36,7 +36,9 @@
 #include <functional>
 #include <memory>
 #include <new>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "absl/algorithm/container.h"
@@ -53,6 +55,7 @@
 #include "base/strings/japanese.h"
 #include "base/util.h"
 #include "base/vlog.h"
+#include "config/boundary_symbol_config.h"
 #include "converter/attribute.h"
 #include "converter/candidate.h"
 #include "converter/inner_segment.h"
@@ -154,11 +157,81 @@ std::string StrJoinWithTabs(const Strings&... strings) {
   return absl::StrJoin({static_cast<absl::string_view>(strings)...}, "\t");
 }
 
+bool IsIgnorableBoundarySymbolSegment(
+    const Segment& segment, const config::BoundarySymbolSet& boundary_symbols) {
+  if (boundary_symbols.empty()) {
+    return false;
+  }
+  if (segment.candidates_size() > 0 &&
+      (segment.segment_type() == Segment::FIXED_VALUE ||
+       segment.segment_type() == Segment::HISTORY)) {
+    return boundary_symbols.IsBoundarySymbolOnly(segment.candidate(0).value);
+  }
+  const converter::Candidate* cand = GetDefaultCandidate(segment);
+  if (cand == nullptr) {
+    return boundary_symbols.IsBoundarySymbolOnly(segment.key());
+  }
+  return boundary_symbols.IsBoundarySymbolOnly(cand->value);
+}
+
+size_t CountEffectiveConversionSegments(
+    const Segments& segments, size_t index,
+    const config::BoundarySymbolSet& boundary_symbols) {
+  if (boundary_symbols.empty() || index >= segments.segments_size() ||
+      IsIgnorableBoundarySymbolSegment(segments.segment(index),
+                                       boundary_symbols)) {
+    return segments.conversion_segments_size();
+  }
+  size_t count = 0;
+  for (const Segment& seg : segments.conversion_segments()) {
+    if (!IsIgnorableBoundarySymbolSegment(seg, boundary_symbols)) {
+      ++count;
+    }
+  }
+  return std::max<size_t>(1, count);
+}
+
+std::optional<std::pair<absl::string_view, absl::string_view>>
+GetStrippedBoundaryKeyValue(absl::string_view key, absl::string_view value,
+                            const config::BoundarySymbolSet& boundary_symbols) {
+  if (boundary_symbols.empty()) {
+    return std::nullopt;
+  }
+  const auto key_split = boundary_symbols.SplitBoundarySymbols(key);
+  const auto val_split = boundary_symbols.SplitBoundarySymbols(value);
+  if (key_split.core.empty() || val_split.core.empty()) {
+    return std::nullopt;
+  }
+  if (key_split.core == key && val_split.core == value) {
+    return std::nullopt;
+  }
+  return std::make_pair(key_split.core, val_split.core);
+}
+
 class FeatureKey {
  public:
   FeatureKey(const Segments& segments, const PosMatcher& pos_matcher,
-             size_t index)
-      : segments_(segments), pos_matcher_(pos_matcher), index_(index) {}
+             size_t index, const config::BoundarySymbolSet& boundary_symbols)
+      : segments_(segments),
+        pos_matcher_(pos_matcher),
+        index_(index),
+        boundary_symbols_(boundary_symbols),
+        skip_symbols_(!boundary_symbols.empty() &&
+                      index < segments.segments_size() &&
+                      !IsIgnorableBoundarySymbolSegment(
+                          segments.segment(index), boundary_symbols)),
+        effective_conversion_segments_size_(CountEffectiveConversionSegments(
+            segments, index, boundary_symbols)) {}
+
+  size_t effective_conversion_segments_size() const {
+    return effective_conversion_segments_size_;
+  }
+  bool skip_symbols() const { return skip_symbols_; }
+  bool IsSingleIsolated() const {
+    return skip_symbols_ && effective_conversion_segments_size_ == 1 &&
+           !FindPrevIndex(index_).has_value() &&
+           !FindNextIndex(index_).has_value();
+  }
 
   std::string LeftRight(absl::string_view base_key,
                         absl::string_view base_value) const;
@@ -174,16 +247,52 @@ class FeatureKey {
                       absl::string_view base_value) const;
   std::string Single(absl::string_view base_key,
                      absl::string_view base_value) const;
+  std::string SingleIsolated(absl::string_view base_key,
+                             absl::string_view base_value) const;
   std::string LeftNumber(absl::string_view base_key,
                          absl::string_view base_value) const;
   std::string RightNumber(absl::string_view base_key,
                           absl::string_view base_value) const;
 
  private:
+  std::optional<size_t> FindPrevIndex(size_t from) const;
+  std::optional<size_t> FindNextIndex(size_t from) const;
+
   const Segments& segments_;
   const PosMatcher& pos_matcher_;
   const size_t index_;
+  const config::BoundarySymbolSet& boundary_symbols_;
+  const bool skip_symbols_;
+  const size_t effective_conversion_segments_size_;
 };
+
+std::optional<size_t> FeatureKey::FindPrevIndex(size_t from) const {
+  if (!skip_symbols_) {
+    return (from >= 1) ? std::optional<size_t>(from - 1) : std::nullopt;
+  }
+  for (size_t i = from; i > 0; --i) {
+    if (!IsIgnorableBoundarySymbolSegment(segments_.segment(i - 1),
+                                          boundary_symbols_)) {
+      return i - 1;
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<size_t> FeatureKey::FindNextIndex(size_t from) const {
+  if (!skip_symbols_) {
+    return (from + 1 < segments_.segments_size())
+               ? std::optional<size_t>(from + 1)
+               : std::nullopt;
+  }
+  for (size_t i = from + 1; i < segments_.segments_size(); ++i) {
+    if (!IsIgnorableBoundarySymbolSegment(segments_.segment(i),
+                                          boundary_symbols_)) {
+      return i;
+    }
+  }
+  return std::nullopt;
+}
 
 inline std::string NormalizeValue(absl::string_view value) {
   return japanese::FullWidthAsciiToHalfWidthAscii(value);
@@ -192,13 +301,15 @@ inline std::string NormalizeValue(absl::string_view value) {
 // Feature "Left Right"
 std::string FeatureKey::LeftRight(absl::string_view base_key,
                                   absl::string_view base_value) const {
-  if (index_ + 1 >= segments_.segments_size() || index_ <= 0) {
+  const std::optional<size_t> left_idx = FindPrevIndex(index_);
+  const std::optional<size_t> right_idx = FindNextIndex(index_);
+  if (!left_idx.has_value() || !right_idx.has_value()) {
     return "";
   }
   const converter::Candidate* left =
-      GetDefaultCandidate(segments_.segment(index_ - 1));
+      GetDefaultCandidate(segments_.segment(*left_idx));
   const converter::Candidate* right =
-      GetDefaultCandidate(segments_.segment(index_ + 1));
+      GetDefaultCandidate(segments_.segment(*right_idx));
   if (left == nullptr || right == nullptr) {
     return "";
   }
@@ -210,13 +321,18 @@ std::string FeatureKey::LeftRight(absl::string_view base_key,
 // Feature "Left Left"
 std::string FeatureKey::LeftLeft(absl::string_view base_key,
                                  absl::string_view base_value) const {
-  if (index_ < 2) {
+  const std::optional<size_t> left1_idx = FindPrevIndex(index_);
+  if (!left1_idx.has_value()) {
+    return "";
+  }
+  const std::optional<size_t> left2_idx = FindPrevIndex(*left1_idx);
+  if (!left2_idx.has_value()) {
     return "";
   }
   const converter::Candidate* left2 =
-      GetDefaultCandidate(segments_.segment(index_ - 2));
+      GetDefaultCandidate(segments_.segment(*left2_idx));
   const converter::Candidate* left1 =
-      GetDefaultCandidate(segments_.segment(index_ - 1));
+      GetDefaultCandidate(segments_.segment(*left1_idx));
   if (left2 == nullptr || left1 == nullptr) {
     return "";
   }
@@ -228,13 +344,18 @@ std::string FeatureKey::LeftLeft(absl::string_view base_key,
 // Feature "Right Right"
 std::string FeatureKey::RightRight(absl::string_view base_key,
                                    absl::string_view base_value) const {
-  if (index_ + 2 >= segments_.segments_size()) {
+  const std::optional<size_t> right1_idx = FindNextIndex(index_);
+  if (!right1_idx.has_value()) {
+    return "";
+  }
+  const std::optional<size_t> right2_idx = FindNextIndex(*right1_idx);
+  if (!right2_idx.has_value()) {
     return "";
   }
   const converter::Candidate* right1 =
-      GetDefaultCandidate(segments_.segment(index_ + 1));
+      GetDefaultCandidate(segments_.segment(*right1_idx));
   const converter::Candidate* right2 =
-      GetDefaultCandidate(segments_.segment(index_ + 2));
+      GetDefaultCandidate(segments_.segment(*right2_idx));
   if (right1 == nullptr || right2 == nullptr) {
     return "";
   }
@@ -246,11 +367,12 @@ std::string FeatureKey::RightRight(absl::string_view base_key,
 // Feature "Left"
 std::string FeatureKey::Left(absl::string_view base_key,
                              absl::string_view base_value) const {
-  if (index_ < 1) {
+  const std::optional<size_t> left_idx = FindPrevIndex(index_);
+  if (!left_idx.has_value()) {
     return "";
   }
   const converter::Candidate* left =
-      GetDefaultCandidate(segments_.segment(index_ - 1));
+      GetDefaultCandidate(segments_.segment(*left_idx));
   if (left == nullptr) {
     return "";
   }
@@ -261,11 +383,12 @@ std::string FeatureKey::Left(absl::string_view base_key,
 // Feature "Right"
 std::string FeatureKey::Right(absl::string_view base_key,
                               absl::string_view base_value) const {
-  if (index_ + 1 >= segments_.segments_size()) {
+  const std::optional<size_t> right_idx = FindNextIndex(index_);
+  if (!right_idx.has_value()) {
     return "";
   }
   const converter::Candidate* right =
-      GetDefaultCandidate(segments_.segment(index_ + 1));
+      GetDefaultCandidate(segments_.segment(*right_idx));
   if (right == nullptr) {
     return "";
   }
@@ -282,20 +405,30 @@ std::string FeatureKey::Current(absl::string_view base_key,
 // Feature "Single"
 std::string FeatureKey::Single(absl::string_view base_key,
                                absl::string_view base_value) const {
-  if (segments_.conversion_segments_size() != 1) {
+  if (effective_conversion_segments_size_ != 1) {
     return "";
   }
   return StrJoinWithTabs("S", base_key, NormalizeValue(base_value));
 }
 
+// Feature "Single Isolated" (no non-symbol neighbor or history segment).
+std::string FeatureKey::SingleIsolated(absl::string_view base_key,
+                                       absl::string_view base_value) const {
+  if (!IsSingleIsolated()) {
+    return "";
+  }
+  return StrJoinWithTabs("SI", base_key, NormalizeValue(base_value));
+}
+
 // Feature "Left Number"
 std::string FeatureKey::LeftNumber(absl::string_view base_key,
                                    absl::string_view base_value) const {
-  if (index_ < 1) {
+  const std::optional<size_t> left_idx = FindPrevIndex(index_);
+  if (!left_idx.has_value()) {
     return "";
   }
   const converter::Candidate* candidate =
-      GetDefaultCandidate(segments_.segment(index_ - 1));
+      GetDefaultCandidate(segments_.segment(*left_idx));
   if (candidate == nullptr) {
     return "";
   }
@@ -310,11 +443,12 @@ std::string FeatureKey::LeftNumber(absl::string_view base_key,
 // Feature "Right Number"
 std::string FeatureKey::RightNumber(absl::string_view base_key,
                                     absl::string_view base_value) const {
-  if (index_ + 1 >= segments_.segments_size()) {
+  const std::optional<size_t> right_idx = FindNextIndex(index_);
+  if (!right_idx.has_value()) {
     return "";
   }
   const converter::Candidate* candidate =
-      GetDefaultCandidate(segments_.segment(index_ + 1));
+      GetDefaultCandidate(segments_.segment(*right_idx));
   if (candidate == nullptr) {
     return "";
   }
@@ -433,8 +567,11 @@ UserSegmentHistoryRewriter::UserSegmentHistoryRewriter(
 
 UserSegmentHistoryRewriter::Score UserSegmentHistoryRewriter::GetScore(
     const ConversionRequest& request, const Segments& segments,
-    size_t segment_index, int candidate_index) const {
-  const size_t segments_size = segments.conversion_segments_size();
+    size_t segment_index, int candidate_index,
+    const config::BoundarySymbolSet& boundary_symbols) const {
+  const FeatureKey fkey(segments, *pos_matcher_, segment_index,
+                        boundary_symbols);
+  const size_t segments_size = fkey.effective_conversion_segments_size();
   const converter::Candidate& top_candidate =
       segments.segment(segment_index).candidate(0);
   const converter::Candidate& candidate =
@@ -469,7 +606,6 @@ UserSegmentHistoryRewriter::Score UserSegmentHistoryRewriter::GetScore(
       !IsModeEnabled(request, DISABLE_CONTENT_WORD_FEATURES);
 
   Score score = {0, 0};
-  FeatureKey fkey(segments, *pos_matcher_, segment_index);
   if (use_trigram) {
     score.Update(Fetch(fkey.LeftRight(all_key, all_value), trigram_weight));
     score.Update(Fetch(fkey.LeftLeft(all_key, all_value), trigram_weight));
@@ -481,6 +617,7 @@ UserSegmentHistoryRewriter::Score UserSegmentHistoryRewriter::GetScore(
   }
   if (use_single) {
     score.Update(Fetch(fkey.Single(all_key, all_value), single_weight));
+    score.Update(Fetch(fkey.SingleIsolated(all_key, all_value), single_weight));
   }
   if (use_number) {
     // Note: LN/RN are looked up with (content_key, content_value) even in this
@@ -495,6 +632,22 @@ UserSegmentHistoryRewriter::Score UserSegmentHistoryRewriter::GetScore(
   const bool is_replaceable = Replaceable(request, top_candidate, candidate);
   if (use_unigram && !context_sensitive && is_replaceable) {
     score.Update(Fetch(fkey.Current(all_key, all_value), unigram_weight));
+  }
+
+  if (const auto stripped =
+          GetStrippedBoundaryKeyValue(all_key, all_value, boundary_symbols);
+      stripped.has_value()) {
+    const auto [stripped_key, stripped_value] = *stripped;
+    if (use_single) {
+      score.Update(
+          Fetch(fkey.Single(stripped_key, stripped_value), single_weight));
+      score.Update(Fetch(fkey.SingleIsolated(stripped_key, stripped_value),
+                         single_weight));
+    }
+    if (use_unigram && !context_sensitive && is_replaceable) {
+      score.Update(
+          Fetch(fkey.Current(stripped_key, stripped_value), unigram_weight));
+    }
   }
 
   if (!is_replaceable || !use_content_word) {
@@ -518,6 +671,8 @@ UserSegmentHistoryRewriter::Score UserSegmentHistoryRewriter::GetScore(
   if (use_single) {
     score.Update(
         Fetch(fkey.Single(content_key, content_value), single_weight / 2));
+    score.Update(Fetch(fkey.SingleIsolated(content_key, content_value),
+                       single_weight / 2));
   }
   if (use_number) {
     score.Update(Fetch(fkey.LeftNumber(content_key, content_value),
@@ -552,7 +707,8 @@ bool UserSegmentHistoryRewriter::Replaceable(
 
 void UserSegmentHistoryRewriter::RememberFirstCandidate(
     const ConversionRequest& request, const Segments& segments,
-    size_t segment_index, std::vector<std::string>& revert_entries) {
+    size_t segment_index, const config::BoundarySymbolSet& boundary_symbols,
+    std::vector<std::string>& revert_entries) {
   const Segment& seg = segments.segment(segment_index);
   const converter::Candidate& candidate = seg.candidate(0);
 
@@ -582,7 +738,7 @@ void UserSegmentHistoryRewriter::RememberFirstCandidate(
   const bool is_replaceable_with_top =
       ((top_index == 0) ||
        Replaceable(request, seg.candidate(top_index), candidate));
-  FeatureKey fkey(segments, *pos_matcher_, segment_index);
+  FeatureKey fkey(segments, *pos_matcher_, segment_index, boundary_symbols);
   Insert(fkey.LeftRight(all_key, all_value), force_insert, revert_entries);
   Insert(fkey.LeftLeft(all_key, all_value), force_insert, revert_entries);
   Insert(fkey.RightRight(all_key, all_value), force_insert, revert_entries);
@@ -591,9 +747,28 @@ void UserSegmentHistoryRewriter::RememberFirstCandidate(
   Insert(fkey.LeftNumber(all_key, all_value), force_insert, revert_entries);
   Insert(fkey.RightNumber(all_key, all_value), force_insert, revert_entries);
   Insert(fkey.Single(all_key, all_value), force_insert, revert_entries);
+  // Record isolated single-word commits even when not reranked so subsequent
+  // symbol-wrapped conversions (e.g. 「操作」) remain consistent without
+  // overriding non-symbol context/history (e.g. 危機 + 一髪).
+  Insert(fkey.SingleIsolated(all_key, all_value), /*force=*/true,
+         revert_entries);
 
   if (!context_sensitive && is_replaceable_with_top) {
     Insert(fkey.Current(all_key, all_value), force_insert, revert_entries);
+  }
+
+  if (const auto stripped =
+          GetStrippedBoundaryKeyValue(all_key, all_value, boundary_symbols);
+      stripped.has_value()) {
+    const auto [stripped_key, stripped_value] = *stripped;
+    Insert(fkey.Single(stripped_key, stripped_value), force_insert,
+           revert_entries);
+    Insert(fkey.SingleIsolated(stripped_key, stripped_value), /*force=*/true,
+           revert_entries);
+    if (!context_sensitive && is_replaceable_with_top) {
+      Insert(fkey.Current(stripped_key, stripped_value), force_insert,
+             revert_entries);
+    }
   }
 
   // save content value
@@ -613,6 +788,8 @@ void UserSegmentHistoryRewriter::RememberFirstCandidate(
     Insert(fkey.RightNumber(content_key, content_value), force_insert,
            revert_entries);
     Insert(fkey.Single(content_key, content_value), force_insert,
+           revert_entries);
+    Insert(fkey.SingleIsolated(content_key, content_value), /*force=*/true,
            revert_entries);
     if (!context_sensitive) {
       Insert(fkey.Current(content_key, content_value), force_insert,
@@ -727,6 +904,9 @@ void UserSegmentHistoryRewriter::Finish(const ConversionRequest& request,
     return;
   }
 
+  const std::shared_ptr<const config::BoundarySymbolSet> boundary_symbols =
+      config::BoundarySymbolConfig::GetDefault()->GetSnapshot();
+
   const Segments target_segments =
       UseInnerSegments(request)
           ? MakeLearningSegmentsFromInnerSegments(request, segments)
@@ -744,8 +924,11 @@ void UserSegmentHistoryRewriter::Finish(const ConversionRequest& request,
     if (IsNumberSegment(segment)) {
       continue;
     }
-    InsertTriggerKey(request, segment);
-    RememberFirstCandidate(request, target_segments, i, revert_entries);
+    const FeatureKey fkey(target_segments, *pos_matcher_, i, *boundary_symbols);
+    InsertTriggerKey(request, segment, *boundary_symbols,
+                     fkey.IsSingleIsolated());
+    RememberFirstCandidate(request, target_segments, i, *boundary_symbols,
+                           revert_entries);
   }
 
   revert_cache_.Insert(segments.revert_id(), revert_entries);
@@ -754,6 +937,7 @@ void UserSegmentHistoryRewriter::Finish(const ConversionRequest& request,
 bool UserSegmentHistoryRewriter::Sync() { return true; }
 
 bool UserSegmentHistoryRewriter::Reload() {
+  config::BoundarySymbolConfig::GetDefault()->Reload();
   if (storage_ == nullptr) {
     storage_ = std::make_unique<LruStorage>();
   }
@@ -780,7 +964,8 @@ bool UserSegmentHistoryRewriter::Reload() {
 }
 
 bool UserSegmentHistoryRewriter::ShouldRewrite(
-    const Segment& segment, size_t* max_candidates_size) const {
+    const Segment& segment, const config::BoundarySymbolSet& boundary_symbols,
+    size_t* max_candidates_size) const {
   if (segment.candidates_size() == 0) {
     LOG(ERROR) << "candidate size is 0";
     return false;
@@ -796,19 +981,32 @@ bool UserSegmentHistoryRewriter::ShouldRewrite(
         storage_->Lookup(segment.candidate(0).content_key));
   }
 
+  const KeyTriggerValue* v3 = nullptr;
+  if (const absl::string_view stripped_key =
+          boundary_symbols.StripBoundarySymbols(segment.key());
+      !stripped_key.empty() && stripped_key != segment.key() &&
+      stripped_key != segment.candidate(0).content_key) {
+    v3 = reinterpret_cast<const KeyTriggerValue*>(
+        storage_->Lookup(stripped_key));
+  }
+
   const size_t v1_size =
       (v1 == nullptr || !v1->IsValid()) ? 0 : v1->candidates_size();
   const size_t v2_size =
       (v2 == nullptr || !v2->IsValid()) ? 0 : v2->candidates_size();
+  const size_t v3_size =
+      (v3 == nullptr || !v3->IsValid()) ? 0 : v3->candidates_size();
 
-  *max_candidates_size = std::max(v1_size, v2_size);
+  *max_candidates_size = std::max(v1_size, std::max(v2_size, v3_size));
 
   return *max_candidates_size > 0;
 }
 
 void UserSegmentHistoryRewriter::InsertTriggerKey(
-    const ConversionRequest& request, const Segment& segment) {
-  if (!(segment.candidate(0).attributes & converter::Attribute::RERANKED)) {
+    const ConversionRequest& request, const Segment& segment,
+    const config::BoundarySymbolSet& boundary_symbols, bool force_insert) {
+  if (!force_insert &&
+      !(segment.candidate(0).attributes & converter::Attribute::RERANKED)) {
     MOZC_VLOG(2) << "InsertTriggerKey is skipped";
     return;
   }
@@ -827,6 +1025,12 @@ void UserSegmentHistoryRewriter::InsertTriggerKey(
   if (segment.key() != segment.candidate(0).content_key) {
     storage_->Insert(segment.candidate(0).content_key,
                      reinterpret_cast<const char*>(&v));
+  }
+  if (const absl::string_view stripped_key =
+          boundary_symbols.StripBoundarySymbols(segment.key());
+      !stripped_key.empty() && stripped_key != segment.key() &&
+      stripped_key != segment.candidate(0).content_key) {
+    storage_->Insert(stripped_key, reinterpret_cast<const char*>(&v));
   }
 
   if (IsModeEnabled(request, DISABLE_CLOSE_BRACKET_LEARNING)) {
@@ -859,6 +1063,8 @@ bool UserSegmentHistoryRewriter::Rewrite(const ConversionRequest& request,
 
   const bool use_meta_candidates =
       !IsModeEnabled(request, DISABLE_META_CANDIDATE_SCORING);
+  const std::shared_ptr<const config::BoundarySymbolSet> boundary_symbols =
+      config::BoundarySymbolConfig::GetDefault()->GetSnapshot();
 
   // set BEST_CANDIDATE marker in advance
   for (Segment& segment : *segments) {
@@ -887,7 +1093,7 @@ bool UserSegmentHistoryRewriter::Rewrite(const ConversionRequest& request,
     }
 
     size_t max_candidates_size = 0;
-    if (!ShouldRewrite(*segment, &max_candidates_size)) {
+    if (!ShouldRewrite(*segment, *boundary_symbols, &max_candidates_size)) {
       continue;
     }
 
@@ -899,7 +1105,8 @@ bool UserSegmentHistoryRewriter::Rewrite(const ConversionRequest& request,
     // for each all candidates expanded
     std::vector<ScoreCandidate> scores;
     for (size_t l = 0; l < segment->candidates_size(); ++l) {
-      const Score score = GetScore(request, *segments, i, l);
+      const Score score =
+          GetScore(request, *segments, i, l, *boundary_symbols);
       if (score.score > 0) {
         scores.emplace_back(score, &segment->candidate(l));
       }
@@ -907,7 +1114,8 @@ bool UserSegmentHistoryRewriter::Rewrite(const ConversionRequest& request,
     for (size_t k = 0;
          use_meta_candidates && k < segment->meta_candidates_size(); ++k) {
       const int j = -static_cast<int>(k) - 1;
-      const Score score = GetScore(request, *segments, i, j);
+      const Score score =
+          GetScore(request, *segments, i, j, *boundary_symbols);
       if (score.score > 0) {
         scores.emplace_back(score, &segment->candidate(j));
       }
@@ -960,8 +1168,10 @@ bool UserSegmentHistoryRewriter::ClearHistoryEntry(const Segments& segments,
   if (!segment.is_valid_index(candidate_index)) {
     return false;
   }
+  const std::shared_ptr<const config::BoundarySymbolSet> boundary_symbols =
+      config::BoundarySymbolConfig::GetDefault()->GetSnapshot();
   const converter::Candidate& candidate = segment.candidate(candidate_index);
-  FeatureKey fkey(segments, *pos_matcher_, segment_index);
+  FeatureKey fkey(segments, *pos_matcher_, segment_index, *boundary_symbols);
 
   auto delete_features = [&](absl::string_view key, absl::string_view value) {
     bool deleted = false;
@@ -973,6 +1183,7 @@ bool UserSegmentHistoryRewriter::ClearHistoryEntry(const Segments& segments,
     deleted |= DeleteEntry(fkey.LeftNumber(key, value));
     deleted |= DeleteEntry(fkey.RightNumber(key, value));
     deleted |= DeleteEntry(fkey.Single(key, value));
+    deleted |= DeleteEntry(fkey.SingleIsolated(key, value));
     deleted |= DeleteEntry(fkey.Current(key, value));
     return deleted;
   };
@@ -987,6 +1198,11 @@ bool UserSegmentHistoryRewriter::ClearHistoryEntry(const Segments& segments,
       (candidate.content_key != base_key ||
        candidate.content_value != candidate.value)) {
     result |= delete_features(candidate.content_key, candidate.content_value);
+  }
+  if (const auto stripped = GetStrippedBoundaryKeyValue(
+          base_key, candidate.value, *boundary_symbols);
+      stripped.has_value()) {
+    result |= delete_features(stripped->first, stripped->second);
   }
   return result;
 }

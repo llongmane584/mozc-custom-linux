@@ -32,6 +32,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <utility>
@@ -42,10 +43,12 @@
 #include "absl/strings/string_view.h"
 #include "absl/time/time.h"
 #include "base/clock_mock.h"
+#include "base/config_file_stream.h"
 #include "base/container/tuple.h"
 #include "base/file_util.h"
 #include "base/number_util.h"
 #include "base/system_util.h"
+#include "config/boundary_symbol_config.h"
 #include "config/character_form_manager.h"
 #include "config/config_handler.h"
 #include "converter/attribute.h"
@@ -2936,6 +2939,262 @@ TEST_F(UserSegmentHistoryRewriterTest, UnopenedStorageReloadAndOperations) {
   rewriter->Finish(convreq, learned_segments);
   EXPECT_TRUE(rewriter->Rewrite(convreq, &query_segments));
   EXPECT_EQ(query_segments.segment(0).candidate(0).value, "candidate2");
+}
+
+void AddWordSegment(Segments* segments, absl::string_view key,
+                    std::initializer_list<std::pair<absl::string_view, uint16_t>>
+                        candidates) {
+  Segment* seg = segments->add_segment();
+  seg->set_key(key);
+  for (const auto& [val, id] : candidates) {
+    converter::Candidate* c = seg->add_candidate();
+    c->key = std::string(key);
+    c->content_key = std::string(key);
+    c->value = std::string(val);
+    c->content_value = std::string(val);
+    c->lid = id;
+    c->rid = id;
+  }
+}
+
+void AddSymbolSegment(Segments* segments, absl::string_view sym, uint16_t id) {
+  AddWordSegment(segments, sym, {{sym, id}});
+}
+
+TEST_F(UserSegmentHistoryRewriterTest,
+       SymbolSurroundedSingleWordPreservesLearning) {
+  std::unique_ptr<UserSegmentHistoryRewriter> rewriter(
+      CreateUserSegmentHistoryRewriter());
+  rewriter->Clear();
+
+  const ConversionRequest convreq = CreateConversionRequest();
+  const uint16_t noun_id = pos_matcher().GetGeneralNounId();
+  const uint16_t open_id = pos_matcher().GetOpenBracketId();
+  const uint16_t close_id = pos_matcher().GetCloseBracketId();
+  const uint16_t punct_id = pos_matcher().GetJapanesePunctuationsId();
+  // Distinct POS ID (e.g. adverb vs noun) so Replaceable() is false for
+  // hiragana default -> kanji selection, reproducing the real "そうさ" case.
+  const uint16_t other_pos_id = pos_matcher().GetAdverbId();
+
+  // Commit "そうさ" -> "操作" when default top was a different POS ("そうさ").
+  {
+    Segments learn;
+    AddWordSegment(&learn, "そうさ",
+                   {{"そうさ", other_pos_id},
+                    {"操作", noun_id},
+                    {"捜査", noun_id}});
+    learn.mutable_segment(0)->mutable_candidate(0)->attributes |=
+        converter::Attribute::BEST_CANDIDATE;
+    learn.mutable_segment(0)->move_candidate(1, 0);
+    learn.mutable_segment(0)->mutable_candidate(0)->attributes |=
+        converter::Attribute::RERANKED;
+    learn.mutable_segment(0)->set_segment_type(Segment::FIXED_VALUE);
+    rewriter->Finish(convreq, learn);
+  }
+
+  // Case 1: Surrounded by brackets 「そうさ」 where default is 捜査.
+  {
+    Segments query;
+    AddSymbolSegment(&query, "「", open_id);
+    AddWordSegment(&query, "そうさ", {{"捜査", noun_id}, {"操作", noun_id}});
+    AddSymbolSegment(&query, "」", close_id);
+    EXPECT_TRUE(rewriter->Rewrite(convreq, &query));
+    EXPECT_EQ(query.segment(1).candidate(0).value, "操作");
+  }
+
+  // Case 2: Trailing bracket そうさ」 where default is 捜査.
+  {
+    Segments query;
+    AddWordSegment(&query, "そうさ", {{"捜査", noun_id}, {"操作", noun_id}});
+    AddSymbolSegment(&query, "」", close_id);
+    EXPECT_TRUE(rewriter->Rewrite(convreq, &query));
+    EXPECT_EQ(query.segment(0).candidate(0).value, "操作");
+  }
+
+  // Case 3: Trailing punctuation そうさ。 where default is 捜査.
+  {
+    Segments query;
+    AddWordSegment(&query, "そうさ", {{"捜査", noun_id}, {"操作", noun_id}});
+    AddSymbolSegment(&query, "。", punct_id);
+    EXPECT_TRUE(rewriter->Rewrite(convreq, &query));
+    EXPECT_EQ(query.segment(0).candidate(0).value, "操作");
+  }
+}
+
+TEST_F(UserSegmentHistoryRewriterTest,
+       RecentSingleCommitOverridesStaleSymbolContext) {
+  std::unique_ptr<UserSegmentHistoryRewriter> rewriter(
+      CreateUserSegmentHistoryRewriter());
+  rewriter->Clear();
+
+  ScopedClockMock clock(absl::UnixEpoch());
+  const ConversionRequest convreq = CreateConversionRequest();
+  const uint16_t noun_id = pos_matcher().GetGeneralNounId();
+  const uint16_t open_id = pos_matcher().GetOpenBracketId();
+  const uint16_t close_id = pos_matcher().GetCloseBracketId();
+
+  // Earlier commit: 「捜査」.
+  {
+    Segments learn;
+    AddSymbolSegment(&learn, "「", open_id);
+    AddWordSegment(&learn, "そうさ", {{"操作", noun_id}, {"捜査", noun_id}});
+    AddSymbolSegment(&learn, "」", close_id);
+    learn.mutable_segment(1)->move_candidate(1, 0);
+    learn.mutable_segment(1)->mutable_candidate(0)->attributes |=
+        converter::Attribute::RERANKED;
+    learn.mutable_segment(0)->set_segment_type(Segment::FIXED_VALUE);
+    learn.mutable_segment(1)->set_segment_type(Segment::FIXED_VALUE);
+    learn.mutable_segment(2)->set_segment_type(Segment::FIXED_VALUE);
+    rewriter->Finish(convreq, learn);
+  }
+
+  clock->Advance(absl::Seconds(10));
+
+  // Later commit: そうさ -> 操作 (even without reranking, i.e. 操作 was #0).
+  {
+    Segments learn;
+    AddWordSegment(&learn, "そうさ", {{"操作", noun_id}, {"捜査", noun_id}});
+    learn.mutable_segment(0)->set_segment_type(Segment::FIXED_VALUE);
+    rewriter->Finish(convreq, learn);
+  }
+
+  // Now 「そうさ」 must yield 「操作」, not stale 「捜査」.
+  {
+    Segments query;
+    AddSymbolSegment(&query, "「", open_id);
+    AddWordSegment(&query, "そうさ", {{"捜査", noun_id}, {"操作", noun_id}});
+    AddSymbolSegment(&query, "」", close_id);
+    EXPECT_TRUE(rewriter->Rewrite(convreq, &query));
+    EXPECT_EQ(query.segment(1).candidate(0).value, "操作");
+  }
+}
+
+TEST_F(UserSegmentHistoryRewriterTest, MultiSegmentSkipsBoundarySymbols) {
+  std::unique_ptr<UserSegmentHistoryRewriter> rewriter(
+      CreateUserSegmentHistoryRewriter());
+  rewriter->Clear();
+
+  const ConversionRequest convreq = CreateConversionRequest();
+  const uint16_t noun_id = pos_matcher().GetGeneralNounId();
+  const uint16_t open_id = pos_matcher().GetOpenBracketId();
+  const uint16_t close_id = pos_matcher().GetCloseBracketId();
+
+  // Learn "警察が 捜査 する".
+  {
+    Segments learn;
+    AddWordSegment(&learn, "けいさつが", {{"警察が", noun_id}});
+    AddWordSegment(&learn, "そうさ", {{"操作", noun_id}, {"捜査", noun_id}});
+    AddWordSegment(&learn, "する", {{"する", noun_id}});
+    learn.mutable_segment(1)->move_candidate(1, 0);
+    learn.mutable_segment(1)->mutable_candidate(0)->attributes |=
+        converter::Attribute::RERANKED;
+    learn.mutable_segment(0)->set_segment_type(Segment::FIXED_VALUE);
+    learn.mutable_segment(1)->set_segment_type(Segment::FIXED_VALUE);
+    learn.mutable_segment(2)->set_segment_type(Segment::FIXED_VALUE);
+    rewriter->Finish(convreq, learn);
+  }
+
+  // Convert "警察が「そうさ」する": skipping 「 and 」 matches the learned
+  // trigram context (警察が, する) -> 捜査.
+  {
+    Segments query;
+    AddWordSegment(&query, "けいさつが", {{"警察が", noun_id}});
+    AddSymbolSegment(&query, "「", open_id);
+    AddWordSegment(&query, "そうさ", {{"操作", noun_id}, {"捜査", noun_id}});
+    AddSymbolSegment(&query, "」", close_id);
+    AddWordSegment(&query, "する", {{"する", noun_id}});
+    EXPECT_TRUE(rewriter->Rewrite(convreq, &query));
+    EXPECT_EQ(query.segment(2).candidate(0).value, "捜査");
+  }
+}
+
+TEST_F(UserSegmentHistoryRewriterTest, CustomBoundarySymbolConfigChangesScope) {
+  std::unique_ptr<UserSegmentHistoryRewriter> rewriter(
+      CreateUserSegmentHistoryRewriter());
+  rewriter->Clear();
+
+  const std::string config_path = ConfigFileStream::GetFileName(
+      config::BoundarySymbolConfig::kConfigFileName);
+  // Restrict boundary symbols to ONLY ★ and ☆ (excluding 「 and 」).
+  ASSERT_OK(FileUtil::SetContents(config_path, "★☆\n"));
+  config::BoundarySymbolConfig::GetDefault()->Reload();
+
+  const ConversionRequest convreq = CreateConversionRequest();
+  const uint16_t noun_id = pos_matcher().GetGeneralNounId();
+  const uint16_t other_pos_id = pos_matcher().GetAdverbId();
+  const uint16_t open_id = pos_matcher().GetOpenBracketId();
+  const uint16_t close_id = pos_matcher().GetCloseBracketId();
+
+  // Commit "そうさ" -> "操作" where default was different POS ("そうさ"), so
+  // only the Single ("S") feature is recorded.
+  {
+    Segments learn;
+    AddWordSegment(&learn, "そうさ",
+                   {{"そうさ", other_pos_id},
+                    {"操作", noun_id},
+                    {"捜査", noun_id}});
+    learn.mutable_segment(0)->mutable_candidate(0)->attributes |=
+        converter::Attribute::BEST_CANDIDATE;
+    learn.mutable_segment(0)->move_candidate(1, 0);
+    learn.mutable_segment(0)->mutable_candidate(0)->attributes |=
+        converter::Attribute::RERANKED;
+    learn.mutable_segment(0)->set_segment_type(Segment::FIXED_VALUE);
+    rewriter->Finish(convreq, learn);
+  }
+
+  // Custom symbols ★ and ☆ are ignored -> Single feature matches -> 操作.
+  {
+    Segments query;
+    AddSymbolSegment(&query, "★", open_id);
+    AddWordSegment(&query, "そうさ", {{"捜査", noun_id}, {"操作", noun_id}});
+    AddSymbolSegment(&query, "☆", close_id);
+    EXPECT_TRUE(rewriter->Rewrite(convreq, &query));
+    EXPECT_EQ(query.segment(1).candidate(0).value, "操作");
+  }
+
+  // Excluded brackets 「」 are NOT ignored -> Single feature does not match ->
+  // stays 捜査.
+  {
+    Segments query;
+    AddSymbolSegment(&query, "「", open_id);
+    AddWordSegment(&query, "そうさ", {{"捜査", noun_id}, {"操作", noun_id}});
+    AddSymbolSegment(&query, "」", close_id);
+    EXPECT_FALSE(rewriter->Rewrite(convreq, &query));
+    EXPECT_EQ(query.segment(1).candidate(0).value, "捜査");
+  }
+
+  // Clean up config file so subsequent tests get default behavior.
+  ASSERT_OK(FileUtil::Unlink(config_path));
+  config::BoundarySymbolConfig::GetDefault()->Reload();
+}
+
+TEST_F(UserSegmentHistoryRewriterTest,
+       NonRerankedSingleCommitDoesNotOverrideHistoryContext) {
+  std::unique_ptr<UserSegmentHistoryRewriter> rewriter(
+      CreateUserSegmentHistoryRewriter());
+  rewriter->Clear();
+
+  const ConversionRequest convreq = CreateConversionRequest();
+  const uint16_t noun_id = pos_matcher().GetGeneralNounId();
+
+  // Commit "いっぱつ" -> "一発" as default candidate (NOT reranked).
+  {
+    Segments learn;
+    AddWordSegment(&learn, "いっぱつ", {{"一発", noun_id}, {"一髪", noun_id}});
+    learn.mutable_segment(0)->set_segment_type(Segment::FIXED_VALUE);
+    rewriter->Finish(convreq, learn);
+  }
+
+  // With non-symbol history segment "危機", converter's "一髪" must not be
+  // overridden by the non-reranked single commit "一発".
+  {
+    Segments query;
+    AddWordSegment(&query, "きき", {{"危機", noun_id}});
+    query.mutable_segment(0)->set_segment_type(Segment::HISTORY);
+    AddWordSegment(&query, "いっぱつ", {{"一髪", noun_id}, {"一発", noun_id}});
+    EXPECT_FALSE(rewriter->Rewrite(convreq, &query));
+    EXPECT_EQ(query.segment(1).candidate(0).value, "一髪");
+  }
 }
 }  // namespace
 }  // namespace mozc

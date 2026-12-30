@@ -66,6 +66,7 @@
 #include "base/vlog.h"
 #include "composer/composer.h"
 #include "composer/query.h"
+#include "config/boundary_symbol_config.h"
 #include "config/character_form_manager.h"
 #include "converter/attribute.h"
 #include "converter/inner_segment.h"
@@ -1514,12 +1515,21 @@ UserHistoryPredictor::ConstEntrySnapshot UserHistoryPredictor::LookupPrevEntry(
     return prev_entry;
   }
 
+  const std::shared_ptr<const config::BoundarySymbolSet> boundary_symbols =
+      config::BoundarySymbolConfig::GetDefault()->GetSnapshot();
+  const bool skip_boundary_prev =
+      !request.key().empty() && !boundary_symbols->empty();
+
   // Finds the prev_entry from the longest context.
   // Even when the original value is split into content_value and suffix,
   // longest context information is used.
   for (int size = request.converter_history_size(); size >= 1; --size) {
     absl::string_view suffix_key = request.converter_history_key(size);
     absl::string_view suffix_value = request.converter_history_value(size);
+    if (skip_boundary_prev &&
+        boundary_symbols->IsBoundarySymbolOnly(suffix_value)) {
+      continue;
+    }
     if (ConstEntrySnapshot entry = storage_.Lookup(suffix_key, suffix_value);
         entry) {
       prev_entry = std::move(entry);
@@ -1532,6 +1542,10 @@ UserHistoryPredictor::ConstEntrySnapshot UserHistoryPredictor::LookupPrevEntry(
   if (!prev_entry || (prev_entry && prev_entry->next_entry_fps_size() == 0)) {
     absl::string_view prev_value =
         prev_entry ? prev_entry->value() : request.converter_history_value(1);
+    if (skip_boundary_prev &&
+        boundary_symbols->IsBoundarySymbolOnly(prev_value)) {
+      return prev_entry;
+    }
 
     ConstEntrySnapshot lru_prev_entry = storage_.FindIf(
         [&](uint64_t fp, const Entry& entry) {
@@ -1553,6 +1567,63 @@ UserHistoryPredictor::ConstEntrySnapshot UserHistoryPredictor::LookupPrevEntry(
   }
 
   return prev_entry;
+}
+
+bool UserHistoryPredictor::BoundarySymbolLookupEntry(
+    const ConversionRequest& request,
+    const config::BoundarySymbolSet::SplitResult& split, const Entry& entry,
+    const Entry* absl_nullable prev_entry, bool exact_match_only,
+    EntryPriorityQueue& entry_queue) const {
+  if (split.core.empty() ||
+      (split.leading.empty() && split.trailing.empty())) {
+    return false;
+  }
+  if (entry.removed() || entry.suggestion_freq() == 0) {
+    return false;
+  }
+
+  const bool require_exact = exact_match_only || !split.trailing.empty();
+  const bool matched = require_exact ? (entry.key() == split.core)
+                                     : (entry.key() == split.core ||
+                                        entry.key().starts_with(split.core));
+  if (!matched) {
+    return false;
+  }
+
+  if (!exact_match_only && IsLowFreqFullSentenceEntry(request, entry)) {
+    return false;
+  }
+
+  std::string key = absl::StrCat(split.leading, entry.key(), split.trailing);
+  std::string value =
+      absl::StrCat(split.leading, entry.value(), split.trailing);
+
+  converter::InnerSegmentBoundaryBuilder boundary_builder;
+  if (!split.leading.empty()) {
+    boundary_builder.Add(split.leading.size(), split.leading.size(),
+                         split.leading.size(), split.leading.size());
+  }
+  AppendInnerBoundary(request, boundary_builder, entry);
+  if (!split.trailing.empty()) {
+    boundary_builder.Add(split.trailing.size(), split.trailing.size(),
+                         split.trailing.size(), split.trailing.size());
+  }
+  const converter::InnerSegmentBoundary inner_segment_boundary =
+      boundary_builder.Build(key, value);
+
+  Entry* result = AddEntryWithNewKeyValue(
+      request, std::move(key), std::move(value), inner_segment_boundary, entry,
+      entry_queue);
+  SetAttribute(*result, Attribute::POPULATE_INNER_SEGMENT_BOUNDARY);
+  RemoveAttribute(*result, Attribute::BIGRAM_BOOST);
+  if (HasBigramEntry(request, entry, prev_entry)) {
+    SetAttribute(*result, Attribute::BIGRAM_BOOST);
+  }
+  if (!result->removed() && result->suggestion_freq() > 0) {
+    entry_queue.Push(result);
+    return true;
+  }
+  return false;
 }
 
 UserHistoryPredictor::EntryPriorityQueue
@@ -1584,6 +1655,14 @@ UserHistoryPredictor::CreateEntryQueueFromHistoryForPrediction(
   // |request_key| is "あｋ" and |base_key| is "あ"
   auto [request_key, base_key, expanded] = GetInputKeyFromRequest(request);
 
+  const std::shared_ptr<const config::BoundarySymbolSet> boundary_symbols =
+      config::BoundarySymbolConfig::GetDefault()->GetSnapshot();
+  const config::BoundarySymbolSet::SplitResult boundary_split =
+      boundary_symbols->SplitBoundarySymbols(request_key);
+  const bool has_boundary_wrapper =
+      !boundary_split.core.empty() &&
+      (!boundary_split.leading.empty() || !boundary_split.trailing.empty());
+
   EntryPriorityQueue entry_queue;
 
   storage_.ForEach([&](uint64_t fp, const Entry& entry) {
@@ -1602,6 +1681,12 @@ UserHistoryPredictor::CreateEntryQueueFromHistoryForPrediction(
     // If a new entry is found, the entry is pushed to the entry_queue.
     if (LookupEntry(request, request_key, base_key, expanded.get(), entry,
                     prev_entry, kDisableExactMatchOnly, entry_queue)) {
+      return true;
+    }
+
+    if (has_boundary_wrapper &&
+        BoundarySymbolLookupEntry(request, boundary_split, entry, prev_entry,
+                                  kDisableExactMatchOnly, entry_queue)) {
       return true;
     }
 
@@ -1642,6 +1727,14 @@ UserHistoryPredictor::CreateEntryQueueFromHistoryForConversion(
     const ConversionRequest& request, const Entry* absl_nullable prev_entry,
     size_t max_entry_queue_size) const {
   const std::string request_key = request.composer().GetQueryForConversion();
+  const std::shared_ptr<const config::BoundarySymbolSet> boundary_symbols =
+      config::BoundarySymbolConfig::GetDefault()->GetSnapshot();
+  const config::BoundarySymbolSet::SplitResult boundary_split =
+      boundary_symbols->SplitBoundarySymbols(request_key);
+  const bool has_boundary_wrapper =
+      !boundary_split.core.empty() &&
+      (!boundary_split.leading.empty() || !boundary_split.trailing.empty());
+
   EntryPriorityQueue entry_queue;
 
   storage_.ForEach([&](uint64_t fp, const Entry& entry) {
@@ -1658,6 +1751,12 @@ UserHistoryPredictor::CreateEntryQueueFromHistoryForConversion(
 
     if (LookupEntry(request, request_key, request_key, nullptr, entry,
                     prev_entry, kEnableExactMatchOnly, entry_queue)) {
+      return true;
+    }
+
+    if (has_boundary_wrapper &&
+        BoundarySymbolLookupEntry(request, boundary_split, entry, prev_entry,
+                                  kEnableExactMatchOnly, entry_queue)) {
       return true;
     }
 

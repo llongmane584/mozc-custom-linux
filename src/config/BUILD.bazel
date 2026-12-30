@@ -128,3 +128,39 @@ mozc_cc_test(
         "//testing:mozctest",
     ],
 )
+
+mozc_cc_library(
+    name = "boundary_symbol_config",
+    srcs = ["boundary_symbol_config.cc"],
+    hdrs = ["boundary_symbol_config.h"],
+    visibility = [
+        "//prediction:__pkg__",
+        "//rewriter:__pkg__",
+    ],
+    deps = [
+        "//base:config_file_stream",
+        "//base:file_util",
+        "//base/strings:unicode",
+        "@com_google_absl//absl/base:core_headers",
+        "@com_google_absl//absl/base:no_destructor",
+        "@com_google_absl//absl/container:flat_hash_set",
+        "@com_google_absl//absl/log",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/synchronization",
+    ],
+)
+
+mozc_cc_test(
+    name = "boundary_symbol_config_test",
+    size = "small",
+    srcs = ["boundary_symbol_config_test.cc"],
+    deps = [
+        ":boundary_symbol_config",
+        "//base:config_file_stream",
+        "//base:file_util",
+        "//testing:gunit_main",
+        "//testing:mozctest",
+    ],
+)

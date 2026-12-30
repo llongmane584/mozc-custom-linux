@@ -49,6 +49,7 @@
 #include "base/container/trie.h"
 #include "base/thread.h"
 #include "composer/query.h"
+#include "config/boundary_symbol_config.h"
 #include "converter/inner_segment.h"
 #include "dictionary/dictionary_interface.h"
 #include "engine/modules.h"
@@ -296,6 +297,15 @@ class UserHistoryPredictor : public PredictorInterface {
                    const Entry& entry, const Entry* absl_nullable prev_entry,
                    bool exact_match_only,
                    EntryPriorityQueue& entry_queue) const;
+
+  // Looks up an entry by stripping configurable leading/trailing boundary
+  // symbols (e.g. brackets/punctuation) from `request_key` and re-attaching
+  // them to matching entries.
+  bool BoundarySymbolLookupEntry(
+      const ConversionRequest& request,
+      const config::BoundarySymbolSet::SplitResult& split, const Entry& entry,
+      const Entry* absl_nullable prev_entry, bool exact_match_only,
+      EntryPriorityQueue& entry_queue) const;
 
   // For the EXACT and RIGHT_PREFIX match, we will generate joined
   // candidates by looking up the history link.
