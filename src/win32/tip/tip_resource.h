@@ -49,6 +49,12 @@
 #define IDS_OBSERVABLE_SUGGEST_WINDOW 131
 #define IDS_CANDIDATE_WINDOW 132
 #define IDS_INDICATOR_WINDOW 133
+#define IDS_PREEDIT_WINDOW_HEADER 134
+#define IDS_PREEDIT_WINDOW_AUTO 135
+#define IDS_PREEDIT_WINDOW_ALWAYS 136
+#define IDS_PREEDIT_WINDOW_OFF 137
+#define IDS_PREEDIT_WINDOW_TARGET_PREFIX 138
+#define IDS_PREEDIT_WINDOW_TARGET_UNKNOWN 139
 
 // Historically, the TSF version of Mozc used the resource ID 102 for showing
 // IMM32 icon.  For this reason, we keep this ID for the product icon.

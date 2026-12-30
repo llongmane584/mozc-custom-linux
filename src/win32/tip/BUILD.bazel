@@ -213,6 +213,7 @@ mozc_cc_library(
         ":tip_keyevent_handler",
         ":tip_lang_bar",
         ":tip_lang_bar_callback",
+        ":tip_preedit_window_util",
         ":tip_preferred_touch_keyboard",
         ":tip_private_context_h",
         ":tip_reconvert_function",
@@ -229,13 +230,17 @@ mozc_cc_library(
         "//base/win32:com_implements",
         "//base/win32:hresult",
         "//base/win32:hresultor",
+        "//client",
+        "//client:client_interface",
         "//protocol:commands_cc_proto",
         "//win32/base:msctf_dll",  # buildcleaner: keep
+        "//win32/base:preedit_window_config",
         "//win32/base:win32_window_util",
         "@com_google_absl//absl/base",
         "@com_google_absl//absl/container:flat_hash_map",
         "@com_google_absl//absl/functional:any_invocable",
         "@com_google_absl//absl/log",
+        "@com_google_absl//absl/strings:string_view",
         "@com_microsoft_wil//:wil",
     ],
 )
@@ -410,9 +415,12 @@ mozc_cc_library(
         ":tip_lang_bar_menu",
         ":tip_resource",
         "//base/win32:com",
+        "//base/win32:wide_char",
         "//protocol:commands_cc_proto",
         "//win32/base:msctf_dll",  # buildcleaner: keep
+        "//win32/base:preedit_window_config",
         "@com_google_absl//absl/log",
+        "@com_google_absl//absl/strings:string_view",
         "@com_microsoft_wil//:wil",
     ],
 )
@@ -870,6 +878,25 @@ mozc_cc_test(
     deps = [
         ":tip_enum_display_attributes",
         "//testing:gunit_main",
+        "@com_microsoft_wil//:wil",
+    ],
+)
+
+mozc_cc_test(
+    name = "tip_lang_bar_test",
+    size = "small",
+    srcs = ["tip_lang_bar_test.cc"],
+    tags = MOZC_TAGS.WIN_ONLY,
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = [
+        ":tip_dll_module",
+        ":tip_lang_bar",
+        ":tip_lang_bar_callback",
+        ":tip_lang_bar_menu",
+        "//base/win32:com",
+        "//testing:gunit_main",
+        "//win32/base:preedit_window_config",
+        "@com_google_absl//absl/strings:string_view",
         "@com_microsoft_wil//:wil",
     ],
 )

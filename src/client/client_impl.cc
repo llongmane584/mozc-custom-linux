@@ -540,6 +540,19 @@ bool ClientImpl::SetConfig(const config::Config& config) {
   return true;
 }
 
+bool ClientImpl::SetPreeditWindowConfig(absl::string_view content) {
+  commands::Input input;
+  InitInput(&input);
+  input.set_type(commands::Input::SET_PREEDIT_WINDOW_CONFIG);
+  input.set_preedit_window_config_content(content);
+
+  commands::Output output;
+  if (!Call(input, &output)) {
+    return false;
+  }
+  return !output.has_error_code();
+}
+
 bool ClientImpl::ClearUserHistory() {
   return CallCommand(commands::Input::CLEAR_USER_HISTORY);
 }

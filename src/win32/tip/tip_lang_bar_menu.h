@@ -76,7 +76,7 @@ struct TipLangBarMenuData {
   UINT item_id_;
   UINT text_id_;
   UINT icon_id_;
-  wchar_t text_[TF_LBI_DESC_MAXLEN];
+  std::wstring text_;
 };
 
 // Represents the data possessed by a language bar menu.
@@ -86,6 +86,9 @@ class TipLangBarMenuDataArray {
 
   size_t size() const;
   TipLangBarMenuData* data(size_t i);
+  const TipLangBarMenuData* data(size_t i) const;
+  TipLangBarMenuData* FindByItemId(UINT item_id);
+  const TipLangBarMenuData* FindByItemId(UINT item_id) const;
 
  private:
   std::vector<TipLangBarMenuData> data_;
@@ -127,6 +130,13 @@ class TipLangBarButton
 
   // Selects a menu item which has the given |menu_id|.
   HRESULT SelectMenuItem(UINT menu_id);
+
+  // Updates flags and optionally text for the menu item with |item_id|.
+  bool UpdateMenuItem(UINT item_id, int flags);
+  bool UpdateMenuItem(UINT item_id, int flags, const std::wstring& text);
+
+  // Returns the menu item data matching |item_id|, or nullptr if not found.
+  const TipLangBarMenuData* FindMenuItem(UINT item_id) const;
 
   // Sets the status of this language bar button.
   HRESULT SetEnabled(bool enabled);

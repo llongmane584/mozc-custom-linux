@@ -102,6 +102,7 @@ class ClientImpl : public ClientInterface {
 
   bool GetConfig(config::Config* config) override;
   bool SetConfig(const config::Config& config) override;
+  bool SetPreeditWindowConfig(absl::string_view content) override;
 
   bool ClearUserHistory() override;
   bool ClearUserPrediction() override;

@@ -170,6 +170,12 @@ BEGIN
     IDS_CANDIDATE_WINDOW             "Mozc 候補ウィンドウ"
     IDS_INDICATOR_WINDOW             "Mozc インジケータ ウィンドウ"
 #endif
+    IDS_PREEDIT_WINDOW_HEADER        "フローティング変換表示"
+    IDS_PREEDIT_WINDOW_AUTO          "自動（ターミナル・IDE）"
+    IDS_PREEDIT_WINDOW_ALWAYS        "常に表示"
+    IDS_PREEDIT_WINDOW_OFF           "オフ"
+    IDS_PREEDIT_WINDOW_TARGET_PREFIX "自動モードの対象: "
+    IDS_PREEDIT_WINDOW_TARGET_UNKNOWN "自動モードの対象（アプリ未検出）"
 END
 
 STRINGTABLE LANGUAGE LANG_ENGLISH, SUBLANG_NEUTRAL
@@ -208,6 +214,12 @@ BEGIN
     IDS_OBSERVABLE_SUGGEST_WINDOW    "Mozc Suggestion Candidate Window"
     IDS_CANDIDATE_WINDOW             "Mozc Candidate Window"
 #endif
+    IDS_PREEDIT_WINDOW_HEADER        "Floating Preedit Window"
+    IDS_PREEDIT_WINDOW_AUTO          "Auto (Terminals & IDEs)"
+    IDS_PREEDIT_WINDOW_ALWAYS        "Always Show"
+    IDS_PREEDIT_WINDOW_OFF           "Off"
+    IDS_PREEDIT_WINDOW_TARGET_PREFIX "Auto Mode Target: "
+    IDS_PREEDIT_WINDOW_TARGET_UNKNOWN "Auto Mode Target (Unknown)"
 END
 
 #endif    // Japanese resources

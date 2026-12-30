@@ -335,6 +335,50 @@ TEST_F(PreeditWindowConfigFileTest, FileStorageRoundTripAndPermissions) {
             ProcessNameSet({"customshell.exe"}));
 }
 
+TEST(PreeditWindowConfigTest, FallbackStorageUsesFallbackOnlyWhenPrimaryFails) {
+  InMemoryPreeditWindowConfigStorage primary;
+  int fallback_calls = 0;
+  std::string fallback_written;
+
+  FallbackPreeditWindowConfigStorage storage(
+      &primary, [&](absl::string_view content) {
+        ++fallback_calls;
+        fallback_written = std::string(content);
+        primary.Write(content);
+        return true;
+      });
+  PreeditWindowConfig config(&storage);
+
+  // Direct write succeeds: fallback must not be called.
+  EXPECT_TRUE(config.SaveMode(PreeditWindowMode::kAlways));
+  EXPECT_EQ(fallback_calls, 0);
+  EXPECT_EQ(config.LoadMode(), PreeditWindowMode::kAlways);
+
+  // Direct write denied: fallback handles persistence.
+  primary.set_allow_write(false);
+  FallbackPreeditWindowConfigStorage denied_storage(
+      &primary, [&](absl::string_view content) {
+        ++fallback_calls;
+        fallback_written = std::string(content);
+        primary.set_allow_write(true);
+        const bool ok = primary.Write(content);
+        primary.set_allow_write(false);
+        return ok;
+      });
+  PreeditWindowConfig denied_config(&denied_storage);
+  EXPECT_TRUE(denied_config.SaveMode(PreeditWindowMode::kOff));
+  EXPECT_EQ(fallback_calls, 1);
+  EXPECT_EQ(denied_config.LoadMode(), PreeditWindowMode::kOff);
+  EXPECT_FALSE(fallback_written.empty());
+
+  // Both primary and fallback fail: SaveMode returns false.
+  FallbackPreeditWindowConfigStorage failing_storage(
+      &primary, [](absl::string_view) { return false; });
+  PreeditWindowConfig failing_config(&failing_storage);
+  EXPECT_FALSE(failing_config.SaveMode(PreeditWindowMode::kAuto));
+  EXPECT_EQ(failing_config.LoadMode(), PreeditWindowMode::kOff);
+}
+
 }  // namespace
 }  // namespace win32
 }  // namespace mozc

@@ -56,12 +56,20 @@ class TipLangBarCallback : public IUnknown {
 
     // Shortcut commands
     kReconversion = 41,
+
+    // Floating preedit window menu
+    kPreeditWindowHeader = 50,
+    kPreeditWindowAuto = 51,
+    kPreeditWindowAlways = 52,
+    kPreeditWindowOff = 53,
+    kPreeditWindowToggleApp = 54,
   };
 
   virtual ~TipLangBarCallback() = default;
 
   virtual STDMETHODIMP OnMenuSelect(ItemId menu_id) = 0;
   virtual STDMETHODIMP OnItemClick(const wchar_t* description) = 0;
+  virtual void OnMenuOpen() {}
 };
 
 }  // namespace mozc::win32::tsf

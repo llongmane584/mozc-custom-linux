@@ -1287,5 +1287,21 @@ TEST_F(SessionPlaybackTest, ConsumedTest) {
   client_peer().GetHistoryInputs(&history);
   EXPECT_EQ(history.size(), 2);
 }
+
+TEST_F(ClientImplTest, SetPreeditWindowConfig) {
+  const int mock_id = 42;
+  EXPECT_TRUE(SetupConnection(mock_id));
+
+  commands::Output ok_output;
+  ok_output.set_id(mock_id);
+  SetMockOutput(ok_output);
+  EXPECT_TRUE(client_->SetPreeditWindowConfig("mode=always\n"));
+
+  commands::Output fail_output;
+  fail_output.set_id(0);
+  fail_output.set_error_code(commands::Output::SESSION_FAILURE);
+  SetMockOutput(fail_output);
+  EXPECT_FALSE(client_->SetPreeditWindowConfig("mode=off\n"));
+}
 }  // namespace client
 }  // namespace mozc

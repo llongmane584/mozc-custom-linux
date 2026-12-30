@@ -116,6 +116,7 @@ class SessionHandler {
   bool ReloadAndWait(commands::Command* command);
   bool GetConfig(commands::Command* command);
   bool SetConfig(commands::Command* command);
+  bool SetPreeditWindowConfig(commands::Command* command);
   // Updates all the sessions by UpdateSessions() with given |request|.
   bool SetRequest(commands::Command* command);
   // Update sessions if ConfigHandler::GetSharedConfig() is updated

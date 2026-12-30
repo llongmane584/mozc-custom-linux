@@ -37,13 +37,48 @@
 #include <windows.h>
 
 #include <cstdint>
+#include <string>
 
+#include "absl/strings/string_view.h"
+#include "win32/base/preedit_window_config.h"
 #include "win32/tip/tip_lang_bar_callback.h"
 #include "win32/tip/tip_lang_bar_menu.h"
 
 namespace mozc {
 namespace win32 {
 namespace tsf {
+
+struct PreeditWindowMenuLabels {
+  std::wstring target_prefix;
+  std::wstring target_unknown;
+};
+
+struct PreeditWindowMenuState {
+  int header_flags = kTipLangBarItemTypeGrayed;
+  int auto_flags = kTipLangBarItemTypeDefault;
+  int always_flags = kTipLangBarItemTypeDefault;
+  int off_flags = kTipLangBarItemTypeDefault;
+  int toggle_app_flags = kTipLangBarItemTypeGrayed;
+  std::wstring toggle_app_text;
+};
+
+// Computes the menu flags and dynamic target label for the floating preedit
+// window section of the LangBar menu.
+PreeditWindowMenuState BuildPreeditWindowMenuState(
+    const PreeditWindowConfigData& config, absl::string_view process_name,
+    const PreeditWindowMenuLabels& labels);
+
+// Applies |state| to the preedit window items in |button|.
+void ApplyPreeditWindowMenuState(TipLangBarButton* button,
+                                 const PreeditWindowMenuState& state);
+
+// Handles selection of a floating preedit window LangBar menu item.
+// Returns true if |menu_id| belongs to the floating preedit window section.
+// Sets |*config_updated| (if non-null) to true when persistence succeeded.
+bool HandlePreeditWindowMenuSelect(TipLangBarCallback::ItemId menu_id,
+                                   absl::string_view process_name,
+                                   PreeditWindowConfig* config,
+                                   bool* config_updated = nullptr);
 
 // TODO: https://github.com/google/mozc/issues/1600 - Rename classes here.
 class TipLangBar {
@@ -60,6 +95,10 @@ class TipLangBar {
   // Updates the selected menu in the language bar.
   HRESULT UpdateMenu(bool enabled, uint32_t composition_mode);
 
+  // Updates the floating preedit window section of the language bar menu.
+  HRESULT UpdatePreeditWindowMenu(const PreeditWindowConfigData& config,
+                                  absl::string_view process_name);
+
   // Returns true if this instance is already initialized.
   bool IsInitialized() const;
 
@@ -73,6 +112,8 @@ class TipLangBar {
   // Represents the input mode button, which is shown in the taskbar as the IME
   // mode icon on Windows 8 and later.
   wil::com_ptr_nothrow<TipLangBarButton> input_mode_button_for_win8_;
+
+  PreeditWindowMenuLabels preedit_menu_labels_;
 };
 
 }  // namespace tsf
