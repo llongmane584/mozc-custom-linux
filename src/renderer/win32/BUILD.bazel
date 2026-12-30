@@ -248,6 +248,42 @@ mozc_cc_library(
 )
 
 mozc_cc_library(
+    name = "preedit_layout",
+    srcs = ["preedit_layout.cc"],
+    hdrs = ["preedit_layout.h"],
+    tags = MOZC_TAGS.WIN_ONLY,
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = [
+        "//base:coordinates",
+        "//base:util",
+        "//protocol:commands_cc_proto",
+        "@com_google_absl//absl/functional:function_ref",
+        "@com_google_absl//absl/strings:string_view",
+    ],
+)
+
+mozc_cc_library(
+    name = "preedit_window",
+    srcs = ["preedit_window.cc"],
+    hdrs = ["preedit_window.h"],
+    tags = MOZC_TAGS.WIN_ONLY,
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = [
+        ":preedit_layout",
+        ":text_renderer",
+        ":win32_dpi_util",
+        "//base:const",
+        "//base:coordinates",
+        "//base/win32:wide_char",
+        "//bazel/win32:gdi32",
+        "//bazel/win32:user32",
+        "//protocol:commands_cc_proto",
+        "@com_google_absl//absl/strings:string_view",
+        "@com_microsoft_wil//:wil",
+    ],
+)
+
+mozc_cc_library(
     name = "window_manager",
     srcs = ["window_manager.cc"],
     hdrs = ["window_manager.h"],
@@ -308,6 +344,21 @@ mozc_cc_library(
         "//protocol:renderer_cc_proto",
         "@com_google_absl//absl/log",
         "@com_google_absl//absl/log:check",
+    ],
+)
+
+mozc_cc_test(
+    name = "preedit_layout_test",
+    srcs = ["preedit_layout_test.cc"],
+    tags = MOZC_TAGS.WIN_ONLY,
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = [
+        ":preedit_layout",
+        "//base:coordinates",
+        "//base:util",
+        "//protocol:commands_cc_proto",
+        "//testing:gunit_main",
+        "@com_google_absl//absl/strings:string_view",
     ],
 )
 
