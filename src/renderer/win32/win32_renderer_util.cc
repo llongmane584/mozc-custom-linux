@@ -35,6 +35,9 @@
 #include <windows.h>
 #include <winuser.h>
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -42,8 +45,11 @@
 
 #include "absl/log/check.h"
 #include "absl/log/log.h"
+#include "base/coordinates.h"
 #include "base/win32/win_util.h"
 #include "protocol/renderer_command.pb.h"
+#include "renderer/win32/win32_dpi_util.h"
+#include "renderer/window_util.h"
 
 namespace mozc {
 namespace renderer {
@@ -257,6 +263,9 @@ class NativeWindowPositionAPI : public WindowPositionInterface {
     // http://msdn.microsoft.com/en-us/library/ms997562.aspx
     return ::GetAncestor(window_handle, GA_ROOT);
   }
+
+  // This method is not const to implement Win32WindowInterface.
+  virtual HWND GetForegroundWindow() { return ::GetForegroundWindow(); }
 };
 
 struct WindowInfo {
@@ -374,6 +383,12 @@ class WindowPositionEmulatorImpl : public WindowPositionEmulator {
     root_map_[child_window] = root_window;
   }
 
+  virtual HWND GetForegroundWindow() { return foreground_window_; }
+
+  virtual void SetForegroundWindow(HWND window_handle) {
+    foreground_window_ = window_handle;
+  }
+
  private:
   HWND GetNextWindowHandle() const {
     if (!window_map_.empty()) {
@@ -394,6 +409,7 @@ class WindowPositionEmulatorImpl : public WindowPositionEmulator {
 
   std::map<HWND, WindowInfo> window_map_;
   std::map<HWND, HWND> root_map_;
+  HWND foreground_window_ = nullptr;
 };
 
 bool IsVerticalWriting(const CandidateWindowLayoutParams& params) {
@@ -563,10 +579,136 @@ bool GetTargetRectForIndicator(const CandidateWindowLayoutParams& params,
   return false;
 }
 
+bool TryGetPhysicalWindowRect(HWND window_handle,
+                              WindowPositionInterface* window_position,
+                              const LayoutManager& layout_manager,
+                              CRect* physical_rect) {
+  if (window_handle == nullptr || !window_position->IsWindow(window_handle)) {
+    return false;
+  }
+  CRect logical_rect;
+  if (!window_position->GetWindowRect(window_handle, &logical_rect)) {
+    return false;
+  }
+  CRect converted;
+  layout_manager.GetRectInPhysicalCoords(window_handle, logical_rect,
+                                         &converted);
+  if (converted.Width() <= 0 || converted.Height() <= 0) {
+    return false;
+  }
+  *physical_rect = converted;
+  return true;
+}
+
+bool LayoutCandidateWindowByWindowFallback(
+    const commands::RendererCommand_ApplicationInfo& app_info,
+    WindowPositionInterface* window_position,
+    const LayoutManager& layout_manager,
+    CandidateWindowLayout* candidate_layout) {
+  DCHECK(candidate_layout);
+  candidate_layout->Clear();
+
+  CRect win_rect;
+  bool found = false;
+
+  if (app_info.has_target_window_handle()) {
+    const HWND target_window =
+        WinUtil::DecodeWindowHandle(app_info.target_window_handle());
+    found = TryGetPhysicalWindowRect(target_window, window_position,
+                                     layout_manager, &win_rect);
+    if (!found && target_window != nullptr) {
+      const HWND root_window = window_position->GetRootWindow(target_window);
+      if (root_window != nullptr && root_window != target_window) {
+        found = TryGetPhysicalWindowRect(root_window, window_position,
+                                         layout_manager, &win_rect);
+      }
+    }
+  }
+
+  if (!found) {
+    const HWND foreground_window = window_position->GetForegroundWindow();
+    found = TryGetPhysicalWindowRect(foreground_window, window_position,
+                                     layout_manager, &win_rect);
+  }
+
+  if (!found) {
+    return false;
+  }
+
+  constexpr int kFallbackHorizontalInset = 24;
+  constexpr int kFallbackBottomInset = 32;
+  constexpr int kFallbackLineHeight = 20;
+
+  const int left =
+      win_rect.left +
+      std::min(kFallbackHorizontalInset, static_cast<int>(win_rect.Width() / 4));
+  const int bottom =
+      win_rect.top +
+      std::min<int>(win_rect.Height(),
+                    std::max(kFallbackLineHeight,
+                             static_cast<int>(win_rect.Height() -
+                                              kFallbackBottomInset)));
+  const int top =
+      std::max(static_cast<int>(win_rect.top), bottom - kFallbackLineHeight);
+
+  const CRect exclude_region(left, top, left + 1, bottom);
+  const CPoint base_pos(left, bottom);
+  candidate_layout->InitializeWithPositionAndExcludeRegion(base_pos,
+                                                           exclude_region);
+  return true;
+}
+
 }  // namespace
 
 bool GetWorkingAreaFromPoint(const POINT& point, RECT* working_area) {
   return GetWorkingAreaFromPointImpl(point, working_area);
+}
+
+FloatingWindowRects CalculateFloatingWindowRects(
+    const Rect& cursor_exclude_rect, const Size& preedit_window_size,
+    bool has_candidate, const Size& candidate_window_size,
+    const Rect& working_area, bool vertical, uint32_t dpi) {
+  constexpr int kBasePreeditWindowMargin = 4;  // px at 96 DPI
+  constexpr int kBasePreeditCandidateGap = 4;  // px at 96 DPI
+  constexpr uint32_t kDefaultDpi = 96;
+
+  const double scale = GetDPIScalingFactor(dpi == 0 ? kDefaultDpi : dpi);
+  const int margin = std::max(
+      1, static_cast<int>(std::lround(kBasePreeditWindowMargin * scale)));
+  const int gap = std::max(
+      1, static_cast<int>(std::lround(kBasePreeditCandidateGap * scale)));
+
+  Rect preedit_anchor_rect = cursor_exclude_rect;
+  if (vertical) {
+    preedit_anchor_rect.DeflateRect(-margin, 0, -margin, 0);
+  } else {
+    preedit_anchor_rect.DeflateRect(0, -margin, 0, -margin);
+  }
+
+  FloatingWindowRects result;
+  result.preedit_rect = WindowUtil::GetWindowRectForPreeditWindow(
+      preedit_anchor_rect, preedit_window_size, working_area, vertical);
+
+  if (!has_candidate) {
+    return result;
+  }
+
+  Rect exclusion_rect =
+      WindowUtil::UnionRect(preedit_anchor_rect, result.preedit_rect);
+  if (vertical) {
+    exclusion_rect.DeflateRect(-gap, 0, -gap, 0);
+  } else {
+    exclusion_rect.DeflateRect(0, -gap, 0, -gap);
+  }
+
+  const Point target_point =
+      vertical ? Point(exclusion_rect.Left(), result.preedit_rect.Top())
+               : Point(result.preedit_rect.Left(), exclusion_rect.Bottom());
+  result.candidate_rect =
+      WindowUtil::GetWindowRectForMainWindowFromTargetPointAndPreedit(
+          target_point, exclusion_rect, candidate_window_size, Point(0, 0),
+          working_area, vertical);
+  return result;
 }
 
 std::unique_ptr<WindowPositionEmulator> WindowPositionEmulator::Create() {
@@ -786,6 +928,23 @@ bool LayoutManager::LayoutCandidateWindow(
   }
 
   return false;
+}
+
+bool LayoutManager::LayoutCandidateWindowWithFallback(
+    const commands::RendererCommand::ApplicationInfo& app_info,
+    CandidateWindowLayout* candidate_layout) {
+  if (candidate_layout == nullptr) {
+    return false;
+  }
+  if (LayoutCandidateWindow(app_info, candidate_layout)) {
+    const RECT& rect = candidate_layout->exclude_region();
+    if (rect.left < rect.right && rect.top < rect.bottom) {
+      return true;
+    }
+    candidate_layout->Clear();
+  }
+  return LayoutCandidateWindowByWindowFallback(app_info, window_position_.get(),
+                                               *this, candidate_layout);
 }
 
 bool LayoutManager::LayoutIndicatorWindow(

@@ -293,6 +293,14 @@ TEST_F(WindowUtilTest, PreeditWindowVerticalAndClamping) {
       cursor_v, preedit_win_size, working_area, true);
   EXPECT_EQ(preedit_v.Right(), cursor_v.Left());
   EXPECT_EQ(preedit_v.Top(), 100);
+
+  // Secondary monitor with negative coordinates.
+  const Rect left_monitor(-1920, 0, 1920, 1080);
+  const Rect cursor_neg(-50, 1040, 1, 20);
+  const Rect preedit_neg = WindowUtil::GetWindowRectForPreeditWindow(
+      cursor_neg, preedit_win_size, left_monitor, false);
+  EXPECT_EQ(preedit_neg.Right(), left_monitor.Right());
+  EXPECT_EQ(preedit_neg.Bottom(), cursor_neg.Top());
 }
 
 }  // namespace renderer

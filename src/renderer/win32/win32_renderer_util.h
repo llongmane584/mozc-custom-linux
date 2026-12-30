@@ -32,9 +32,11 @@
 
 #include <windows.h>
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
+#include "base/coordinates.h"
 #include "protocol/renderer_command.pb.h"
 
 // TODO(yukawa): Use platform independent primitive types.
@@ -88,6 +90,23 @@ struct IndicatorWindowLayout {
 // Retrieves the working area that contains the specified |point|.
 bool GetWorkingAreaFromPoint(const POINT& point, RECT* working_area);
 
+// Computed screen rectangles for the floating preedit window and optional
+// candidate window when placed together without overlapping each other or
+// the cursor row.
+struct FloatingWindowRects {
+  Rect preedit_rect;
+  Rect candidate_rect;
+};
+
+// Computes non-overlapping screen rectangles for the floating PreeditWindow
+// and (when |has_candidate| is true) CandidateWindow relative to
+// |cursor_exclude_rect| within |working_area|.
+// Margins and gaps are scaled according to |dpi| (0 falls back to 96 DPI).
+FloatingWindowRects CalculateFloatingWindowRects(
+    const Rect& cursor_exclude_rect, const Size& preedit_window_size,
+    bool has_candidate, const Size& candidate_window_size,
+    const Rect& working_area, bool vertical, uint32_t dpi);
+
 // This interface is designed to hook API calls for unit test.
 class WindowPositionInterface {
  public:
@@ -115,6 +134,9 @@ class WindowPositionInterface {
 
   // This method wraps API call of GetAncestor/GA_ROOT.
   virtual HWND GetRootWindow(HWND window_handle) = 0;
+
+  // This method wraps API call of GetForegroundWindow.
+  virtual HWND GetForegroundWindow() = 0;
 };
 
 // This class implements WindowPositionInterface and emulates APIs
@@ -133,6 +155,8 @@ class WindowPositionEmulator : public WindowPositionInterface {
                               double scale_factor) = 0;
 
   virtual void SetRoot(HWND child_window, HWND root_window) = 0;
+
+  virtual void SetForegroundWindow(HWND window_handle) = 0;
 };
 
 class LayoutManager {
@@ -152,6 +176,13 @@ class LayoutManager {
   // account.  In other words, any positional field in |app_info| is stored in
   // virtualized screen coordinates for the target application window.
   bool LayoutCandidateWindow(
+      const commands::RendererCommand_ApplicationInfo& app_info,
+      CandidateWindowLayout* candidate_layout);
+
+  // Like LayoutCandidateWindow, but when composition_target coordinates are
+  // unavailable or invalid, falls back to an anchor near the bottom of
+  // |target_window_handle| (or the foreground window if unavailable).
+  bool LayoutCandidateWindowWithFallback(
       const commands::RendererCommand_ApplicationInfo& app_info,
       CandidateWindowLayout* candidate_layout);
 

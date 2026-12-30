@@ -37,6 +37,7 @@
 #include <cstdint>
 #include <memory>
 
+#include "base/coordinates.h"
 #include "protocol/commands.pb.h"
 #include "protocol/renderer_command.pb.h"
 #include "testing/gunit.h"
@@ -415,6 +416,280 @@ TEST(Win32RendererUtilTest, TSF_HighDPI) {
       layout_mgr.LayoutCandidateWindow(app_info, &candidate_window_layout));
   EXPECT_EXCLUDE_CANDIDATE_WINDOW_LAYOUT(172, 284, 172, 244, 174, 284,
                                          candidate_window_layout);
+}
+
+namespace {
+
+bool RectsOverlap(const Rect& a, const Rect& b) {
+  return a.Left() < b.Right() && b.Left() < a.Right() && a.Top() < b.Bottom() &&
+         b.Top() < a.Bottom();
+}
+
+}  // namespace
+
+TEST(Win32RendererUtilTest,
+     LayoutCandidateWindowWithFallback_UsesCompositionTargetWhenValid) {
+  const CRect kWindowRect(100, 100, 900, 700);
+  const CPoint kClientOffset(8, 32);
+  const CSize kClientSize(784, 560);
+
+  HWND hwnd = nullptr;
+  LayoutManager layout_mgr(CreateWindowEmulator(kWindowRect, kClientOffset,
+                                                kClientSize, 1.0, &hwnd));
+
+  ApplicationInfo app_info;
+  AppInfoUtil::SetBasicApplicationInfo(
+      &app_info, hwnd,
+      ApplicationInfo::ShowCandidateWindow | ApplicationInfo::ShowSuggestWindow,
+      ApplicationInfo::TSF);
+  AppInfoUtil::SetCompositionTarget(&app_info, 0, 200, 250, 18, 108, 132, 892,
+                                    692);
+
+  CandidateWindowLayout layout;
+  EXPECT_TRUE(layout_mgr.LayoutCandidateWindowWithFallback(app_info, &layout));
+  EXPECT_EXCLUDE_CANDIDATE_WINDOW_LAYOUT(200, 268, 200, 250, 201, 268, layout);
+}
+
+TEST(Win32RendererUtilTest,
+     LayoutCandidateWindowWithFallback_FallsBackToTargetWindow) {
+  // 100% DPI: window (100, 200) -> (900, 800), width=800, height=600.
+  // Fallback anchor: left = 100 + 24 = 124, bottom = 200 + (600 - 32) = 768,
+  // top = 768 - 20 = 748.
+  {
+    const CRect kWindowRect(100, 200, 900, 800);
+    HWND hwnd = nullptr;
+    LayoutManager layout_mgr(CreateWindowEmulator(
+        kWindowRect, CPoint(8, 32), CSize(784, 560), 1.0, &hwnd));
+
+    ApplicationInfo app_info;
+    AppInfoUtil::SetBasicApplicationInfo(&app_info, hwnd,
+                                         ApplicationInfo::ShowCandidateWindow,
+                                         ApplicationInfo::TSF);
+    // No composition_target set -> LayoutCandidateWindow fails, fallback runs.
+    CandidateWindowLayout strict_layout;
+    EXPECT_FALSE(layout_mgr.LayoutCandidateWindow(app_info, &strict_layout));
+
+    CandidateWindowLayout fallback_layout;
+    EXPECT_TRUE(layout_mgr.LayoutCandidateWindowWithFallback(app_info,
+                                                             &fallback_layout));
+    EXPECT_EXCLUDE_CANDIDATE_WINDOW_LAYOUT(124, 768, 124, 748, 125, 768,
+                                           fallback_layout);
+  }
+
+  // 200% DPI: logical window (100, 200, 500, 500) -> physical (200, 400, 1000,
+  // 1000), width=800, height=600 -> left=224, bottom=968, top=948.
+  {
+    const CRect kWindowRect(100, 200, 500, 500);
+    HWND hwnd = nullptr;
+    LayoutManager layout_mgr(CreateWindowEmulator(
+        kWindowRect, CPoint(0, 0), CSize(400, 300), 2.0, &hwnd));
+
+    ApplicationInfo app_info;
+    AppInfoUtil::SetBasicApplicationInfo(&app_info, hwnd,
+                                         ApplicationInfo::ShowCandidateWindow,
+                                         ApplicationInfo::TSF);
+    // Invalid composition_target (line_height == 0) triggers fallback.
+    AppInfoUtil::SetCompositionTarget(&app_info, 0, 0, 0, 0, 0, 0, 0, 0);
+
+    CandidateWindowLayout fallback_layout;
+    EXPECT_TRUE(layout_mgr.LayoutCandidateWindowWithFallback(app_info,
+                                                             &fallback_layout));
+    EXPECT_EXCLUDE_CANDIDATE_WINDOW_LAYOUT(224, 968, 224, 948, 225, 968,
+                                           fallback_layout);
+  }
+}
+
+TEST(Win32RendererUtilTest,
+     LayoutCandidateWindowWithFallback_FallsBackToRootAndForegroundWindow) {
+  std::unique_ptr<WindowPositionEmulator> emulator =
+      WindowPositionEmulator::Create();
+  const HWND root_hwnd = emulator->RegisterWindow(
+      CRect(50, 60, 650, 460), CPoint(0, 0), CSize(600, 400), 1.0);
+  const HWND empty_child_hwnd = emulator->RegisterWindow(
+      CRect(50, 60, 50, 60), CPoint(0, 0), CSize(0, 0), 1.0);
+  emulator->SetRoot(empty_child_hwnd, root_hwnd);
+
+  const HWND fg_hwnd = emulator->RegisterWindow(
+      CRect(300, 100, 1100, 700), CPoint(0, 0), CSize(800, 600), 1.0);
+  emulator->SetForegroundWindow(fg_hwnd);
+
+  LayoutManager layout_mgr(std::move(emulator));
+
+  // Empty child target_window_handle falls back to its root window.
+  {
+    ApplicationInfo app_info;
+    AppInfoUtil::SetBasicApplicationInfo(&app_info, empty_child_hwnd,
+                                         ApplicationInfo::ShowCandidateWindow,
+                                         ApplicationInfo::TSF);
+    CandidateWindowLayout layout;
+    EXPECT_TRUE(
+        layout_mgr.LayoutCandidateWindowWithFallback(app_info, &layout));
+    // root_hwnd: (50, 60, 650, 460) -> left=74, bottom=428, top=408.
+    EXPECT_EXCLUDE_CANDIDATE_WINDOW_LAYOUT(74, 428, 74, 408, 75, 428, layout);
+  }
+
+  // Missing target_window_handle falls back to foreground window.
+  {
+    ApplicationInfo app_info;
+    CandidateWindowLayout layout;
+    EXPECT_TRUE(
+        layout_mgr.LayoutCandidateWindowWithFallback(app_info, &layout));
+    // fg_hwnd: (300, 100, 1100, 700) -> left=324, bottom=668, top=648.
+    EXPECT_EXCLUDE_CANDIDATE_WINDOW_LAYOUT(324, 668, 324, 648, 325, 668,
+                                           layout);
+  }
+
+  // No valid target or foreground window -> fails cleanly.
+  {
+    std::unique_ptr<WindowPositionEmulator> empty_emulator =
+        WindowPositionEmulator::Create();
+    LayoutManager empty_mgr(std::move(empty_emulator));
+    ApplicationInfo app_info;
+    CandidateWindowLayout layout;
+    EXPECT_FALSE(
+        empty_mgr.LayoutCandidateWindowWithFallback(app_info, &layout));
+    EXPECT_FALSE(layout.initialized());
+  }
+}
+
+TEST(Win32RendererUtilTest,
+     CalculateFloatingWindowRects_HorizontalNormalAndBottomFlip) {
+  const Rect kWorkingArea(0, 0, 1920, 1080);
+  const Size kPreeditSize(200, 34);
+  const Size kCandidateSize(240, 180);
+
+  // Middle of screen: preedit below cursor, candidate below preedit.
+  {
+    const Rect cursor(100, 300, 1, 20);
+    const FloatingWindowRects rects = CalculateFloatingWindowRects(
+        cursor, kPreeditSize, /*has_candidate=*/true, kCandidateSize,
+        kWorkingArea, /*vertical=*/false, /*dpi=*/96);
+    EXPECT_EQ(rects.preedit_rect.Left(), 100);
+    EXPECT_EQ(rects.preedit_rect.Top(), cursor.Bottom() + 4);
+    EXPECT_EQ(rects.candidate_rect.Left(), rects.preedit_rect.Left());
+    EXPECT_EQ(rects.candidate_rect.Top(), rects.preedit_rect.Bottom() + 4);
+    EXPECT_FALSE(RectsOverlap(cursor, rects.preedit_rect));
+    EXPECT_FALSE(RectsOverlap(cursor, rects.candidate_rect));
+    EXPECT_FALSE(RectsOverlap(rects.preedit_rect, rects.candidate_rect));
+  }
+
+  // Preedit-only (pre-conversion state without candidate window).
+  {
+    const Rect cursor(100, 300, 1, 20);
+    const FloatingWindowRects rects = CalculateFloatingWindowRects(
+        cursor, kPreeditSize, /*has_candidate=*/false, Size(0, 0), kWorkingArea,
+        /*vertical=*/false, /*dpi=*/96);
+    EXPECT_EQ(rects.preedit_rect.Left(), 100);
+    EXPECT_EQ(rects.preedit_rect.Top(), cursor.Bottom() + 4);
+    EXPECT_EQ(rects.candidate_rect.Width(), 0);
+    EXPECT_EQ(rects.candidate_rect.Height(), 0);
+  }
+
+  // Near bottom edge: both preedit and candidate flip above cursor/preedit.
+  {
+    const Rect cursor(100, 1050, 1, 20);
+    const FloatingWindowRects rects = CalculateFloatingWindowRects(
+        cursor, kPreeditSize, /*has_candidate=*/true, kCandidateSize,
+        kWorkingArea, /*vertical=*/false, /*dpi=*/96);
+    EXPECT_EQ(rects.preedit_rect.Bottom(), cursor.Top() - 4);
+    EXPECT_EQ(rects.candidate_rect.Bottom(), rects.preedit_rect.Top() - 4);
+    EXPECT_GE(rects.candidate_rect.Top(), kWorkingArea.Top());
+    EXPECT_FALSE(RectsOverlap(cursor, rects.preedit_rect));
+    EXPECT_FALSE(RectsOverlap(cursor, rects.candidate_rect));
+    EXPECT_FALSE(RectsOverlap(rects.preedit_rect, rects.candidate_rect));
+  }
+
+  // Intermediate position: preedit fits below cursor, candidate flips above.
+  {
+    const Rect cursor(100, 950, 1, 20);
+    const FloatingWindowRects rects = CalculateFloatingWindowRects(
+        cursor, kPreeditSize, /*has_candidate=*/true, kCandidateSize,
+        kWorkingArea, /*vertical=*/false, /*dpi=*/96);
+    EXPECT_EQ(rects.preedit_rect.Top(), cursor.Bottom() + 4);
+    EXPECT_LE(rects.preedit_rect.Bottom(), kWorkingArea.Bottom());
+    EXPECT_LE(rects.candidate_rect.Bottom(), cursor.Top());
+    EXPECT_FALSE(RectsOverlap(cursor, rects.preedit_rect));
+    EXPECT_FALSE(RectsOverlap(cursor, rects.candidate_rect));
+    EXPECT_FALSE(RectsOverlap(rects.preedit_rect, rects.candidate_rect));
+  }
+}
+
+TEST(Win32RendererUtilTest,
+     CalculateFloatingWindowRects_VerticalNormalAndRightFlip) {
+  const Rect kWorkingArea(0, 0, 1920, 1080);
+  const Size kPreeditSize(160, 34);
+  const Size kCandidateSize(220, 160);
+
+  // Middle of screen (vertical): preedit right of cursor, candidate right of
+  // preedit.
+  {
+    const Rect cursor(500, 200, 20, 10);
+    const FloatingWindowRects rects = CalculateFloatingWindowRects(
+        cursor, kPreeditSize, /*has_candidate=*/true, kCandidateSize,
+        kWorkingArea, /*vertical=*/true, /*dpi=*/96);
+    EXPECT_EQ(rects.preedit_rect.Left(), cursor.Right() + 4);
+    EXPECT_EQ(rects.candidate_rect.Left(), rects.preedit_rect.Right() + 4);
+    EXPECT_FALSE(RectsOverlap(cursor, rects.preedit_rect));
+    EXPECT_FALSE(RectsOverlap(cursor, rects.candidate_rect));
+    EXPECT_FALSE(RectsOverlap(rects.preedit_rect, rects.candidate_rect));
+  }
+
+  // Near right edge (vertical): preedit flips left of cursor, candidate flips
+  // left of preedit.
+  {
+    const Rect cursor(1860, 200, 20, 10);
+    const FloatingWindowRects rects = CalculateFloatingWindowRects(
+        cursor, kPreeditSize, /*has_candidate=*/true, kCandidateSize,
+        kWorkingArea, /*vertical=*/true, /*dpi=*/96);
+    EXPECT_EQ(rects.preedit_rect.Right(), cursor.Left() - 4);
+    EXPECT_EQ(rects.candidate_rect.Right(), rects.preedit_rect.Left() - 4);
+    EXPECT_FALSE(RectsOverlap(cursor, rects.preedit_rect));
+    EXPECT_FALSE(RectsOverlap(cursor, rects.candidate_rect));
+    EXPECT_FALSE(RectsOverlap(rects.preedit_rect, rects.candidate_rect));
+  }
+}
+
+TEST(Win32RendererUtilTest,
+     CalculateFloatingWindowRects_HighDpiAndMultiMonitor) {
+  const Size kPreeditSize(240, 48);
+  const Size kCandidateSize(300, 200);
+
+  // 200% DPI (192): base 4px margin and gap scale to 8px.
+  {
+    const Rect working_area(0, 0, 3840, 2160);
+    const Rect cursor(200, 400, 2, 40);
+    const FloatingWindowRects rects = CalculateFloatingWindowRects(
+        cursor, kPreeditSize, /*has_candidate=*/true, kCandidateSize,
+        working_area, /*vertical=*/false, /*dpi=*/192);
+    EXPECT_EQ(rects.preedit_rect.Top(), cursor.Bottom() + 8);
+    EXPECT_EQ(rects.candidate_rect.Top(), rects.preedit_rect.Bottom() + 8);
+  }
+
+  // dpi == 0 falls back to 96 DPI (4px).
+  {
+    const Rect working_area(0, 0, 1920, 1080);
+    const Rect cursor(100, 200, 1, 20);
+    const FloatingWindowRects rects = CalculateFloatingWindowRects(
+        cursor, kPreeditSize, /*has_candidate=*/true, kCandidateSize,
+        working_area, /*vertical=*/false, /*dpi=*/0);
+    EXPECT_EQ(rects.preedit_rect.Top(), cursor.Bottom() + 4);
+    EXPECT_EQ(rects.candidate_rect.Top(), rects.preedit_rect.Bottom() + 4);
+  }
+
+  // Left secondary monitor with negative X coordinates: clamped inside
+  // secondary monitor's working area.
+  {
+    const Rect left_monitor(-1920, 0, 1920, 1080);
+    const Rect cursor(-100, 300, 1, 20);
+    const FloatingWindowRects rects = CalculateFloatingWindowRects(
+        cursor, kPreeditSize, /*has_candidate=*/true, kCandidateSize,
+        left_monitor, /*vertical=*/false, /*dpi=*/96);
+    EXPECT_GE(rects.preedit_rect.Left(), left_monitor.Left());
+    EXPECT_LE(rects.preedit_rect.Right(), left_monitor.Right());
+    EXPECT_GE(rects.candidate_rect.Left(), left_monitor.Left());
+    EXPECT_LE(rects.candidate_rect.Right(), left_monitor.Right());
+    EXPECT_FALSE(RectsOverlap(rects.preedit_rect, rects.candidate_rect));
+  }
 }
 
 }  // namespace win32
