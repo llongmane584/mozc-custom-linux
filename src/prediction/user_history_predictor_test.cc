@@ -58,6 +58,7 @@
 #include "absl/time/time.h"
 #include "absl/types/span.h"
 #include "base/clock_mock.h"
+#include "base/config_file_stream.h"
 #include "base/container/trie.h"
 #include "base/file/temp_dir.h"
 #include "base/file_util.h"
@@ -69,6 +70,7 @@
 #include "composer/composer.h"
 #include "composer/query.h"
 #include "composer/table.h"
+#include "config/boundary_symbol_config.h"
 #include "config/character_form_manager.h"
 #include "config/config_handler.h"
 #include "converter/attribute.h"
@@ -6913,6 +6915,102 @@ TEST_F(UserHistoryPredictorTest, ClearHistoryEntryWaitsForAsyncLoad) {
   const auto entry = storage.Lookup(fp);
   ASSERT_TRUE(entry);
   EXPECT_TRUE(entry->removed());
+}
+
+TEST_F(UserHistoryPredictorTest, BoundarySymbolWrappedPredictionAndConversion) {
+  UserHistoryPredictor* predictor = GetUserHistoryPredictorWithClearedHistory();
+  SegmentsProxy segments_proxy;
+
+  // 1. Commit "そうさ" -> "操作".
+  {
+    const ConversionRequest convreq =
+        SetUpInputForConversion("そうさ", &composer_, &segments_proxy);
+    segments_proxy.AddCandidate(0, "操作");
+    predictor->Finish(convreq, segments_proxy.MakeLearningResults(), kRevertId);
+  }
+
+  // 2. Predict "「そうさ" -> suggests "「操作".
+  {
+    segments_proxy.Clear();
+    const ConversionRequest convreq =
+        SetUpInputForPrediction("「そうさ", &composer_, &segments_proxy);
+    const std::vector<Result> results = predictor->Predict(convreq);
+    ASSERT_FALSE(results.empty());
+    EXPECT_EQ(results.front().key, "「そうさ");
+    EXPECT_EQ(results.front().value, "「操作");
+  }
+
+  // 3. Predict "「そうさ」" -> suggests "「操作」".
+  {
+    segments_proxy.Clear();
+    const ConversionRequest convreq =
+        SetUpInputForPrediction("「そうさ」", &composer_, &segments_proxy);
+    const std::vector<Result> results = predictor->Predict(convreq);
+    ASSERT_FALSE(results.empty());
+    EXPECT_EQ(results.front().key, "「そうさ」");
+    EXPECT_EQ(results.front().value, "「操作」");
+  }
+
+  // 4. Convert "「そうさ」" -> returns "「操作」".
+  {
+    segments_proxy.Clear();
+    const ConversionRequest convreq =
+        SetUpInputForConversion("「そうさ」", &composer_, &segments_proxy);
+    const std::vector<Result> results = predictor->Convert(convreq);
+    ASSERT_FALSE(results.empty());
+    EXPECT_EQ(results.front().key, "「そうさ」");
+    EXPECT_EQ(results.front().value, "「操作」");
+  }
+
+  // 5. Predict "そうさ」" -> suggests "操作」".
+  {
+    segments_proxy.Clear();
+    const ConversionRequest convreq =
+        SetUpInputForPrediction("そうさ」", &composer_, &segments_proxy);
+    const std::vector<Result> results = predictor->Predict(convreq);
+    ASSERT_FALSE(results.empty());
+    EXPECT_EQ(results.front().key, "そうさ」");
+    EXPECT_EQ(results.front().value, "操作」");
+  }
+}
+
+TEST_F(UserHistoryPredictorTest, CustomBoundarySymbolConfigForPrediction) {
+  UserHistoryPredictor* predictor = GetUserHistoryPredictorWithClearedHistory();
+  SegmentsProxy segments_proxy;
+
+  const std::string config_path = ConfigFileStream::GetFileName(
+      config::BoundarySymbolConfig::kConfigFileName);
+  ASSERT_OK(FileUtil::SetContents(config_path, "★☆\n"));
+  config::BoundarySymbolConfig::GetDefault()->Reload();
+
+  {
+    const ConversionRequest convreq =
+        SetUpInputForConversion("そうさ", &composer_, &segments_proxy);
+    segments_proxy.AddCandidate(0, "操作");
+    predictor->Finish(convreq, segments_proxy.MakeLearningResults(), kRevertId);
+  }
+
+  // Custom symbols ★/☆ are wrapped and matched.
+  {
+    segments_proxy.Clear();
+    const ConversionRequest convreq =
+        SetUpInputForPrediction("★そうさ☆", &composer_, &segments_proxy);
+    const std::vector<Result> results = predictor->Predict(convreq);
+    ASSERT_FALSE(results.empty());
+    EXPECT_EQ(results.front().value, "★操作☆");
+  }
+
+  // Excluded brackets 「」 are not matched.
+  {
+    segments_proxy.Clear();
+    const ConversionRequest convreq =
+        SetUpInputForPrediction("「そうさ」", &composer_, &segments_proxy);
+    const std::vector<Result> results = predictor->Predict(convreq);
+    EXPECT_TRUE(results.empty());
+  }
+
+  ASSERT_OK(FileUtil::Unlink(config_path));
+  config::BoundarySymbolConfig::GetDefault()->Reload();
 }
 
 }  // namespace mozc::prediction

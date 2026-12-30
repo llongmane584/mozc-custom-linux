@@ -39,6 +39,7 @@
 
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
+#include "config/boundary_symbol_config.h"
 #include "converter/candidate.h"
 #include "converter/segments.h"
 #include "dictionary/pos_group.h"
@@ -139,7 +140,8 @@ class UserSegmentHistoryRewriter : public RewriterInterface {
   bool IsAvailable(const ConversionRequest& request,
                    const Segments& segments) const;
   Score GetScore(const ConversionRequest& request, const Segments& segments,
-                 size_t segment_index, int candidate_index) const;
+                 size_t segment_index, int candidate_index,
+                 const config::BoundarySymbolSet& boundary_symbols) const;
   bool Replaceable(const ConversionRequest& request,
                    const converter::Candidate& best_candidate,
                    const converter::Candidate& target_candidate) const;
@@ -147,11 +149,16 @@ class UserSegmentHistoryRewriter : public RewriterInterface {
   // Finish() operation in Revert().
   void RememberFirstCandidate(const ConversionRequest& request,
                               const Segments& segments, size_t segment_index,
+                              const config::BoundarySymbolSet& boundary_symbols,
                               std::vector<std::string>& revert_entries);
 
-  bool ShouldRewrite(const Segment& segment, size_t* max_candidates_size) const;
+  bool ShouldRewrite(const Segment& segment,
+                     const config::BoundarySymbolSet& boundary_symbols,
+                     size_t* max_candidates_size) const;
   void InsertTriggerKey(const ConversionRequest& request,
-                        const Segment& segment);
+                        const Segment& segment,
+                        const config::BoundarySymbolSet& boundary_symbols,
+                        bool force_insert);
   bool IsPunctuation(const Segment& seg,
                      const converter::Candidate& candidate) const;
   bool SortCandidates(const ConversionRequest& request,
