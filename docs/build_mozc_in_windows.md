@@ -60,8 +60,13 @@ Building Mozc on Windows requires the following software.
 
 > [!TIP]
 >
-> Visual Studio 2026 Community Edition is also supported to build Mozc. When
-> both VS 2022 and 2026 are installed, VS 2022 will be used.
+> Visual Studio 2026 Community Edition and Visual Studio Build Tools 2026 are
+> also supported to build Mozc. When both VS 2022 and 2026 are installed,
+> VS 2022 will be used.
+>
+> Windows Developer Mode must also be enabled so Bazel can create symlinks
+> without an elevated shell (`Settings` -> `System` -> `For developers` ->
+> `Developer Mode`).
 
 > [!NOTE]
 >
@@ -179,7 +184,16 @@ bazelisk test ... --build_tests_only -c dbg
 ## Build with GitHub Actions
 
 GitHub Actions are already set up in
-[windows.yaml](../.github/workflows/windows.yaml). With that, you can build and
+[windows.yaml](../.github/workflows/windows.yaml).
+
+> [!NOTE]
+>
+> In `mozc-custom-win`, `.github/workflows/windows.yaml` is triggered manually
+> via `workflow_dispatch` (e.g. `gh workflow run windows.yaml --ref <branch>`),
+> and you can download and install the resulting artifact directly with
+> `.\scripts\win\mozc_install.ps1 install -FromCi`.
+
+With upstream-style GitHub Actions, you can build and
 install Mozc with your own commit as follows.
 
 1.  Fork https://github.com/google/mozc to your GitHub repository.

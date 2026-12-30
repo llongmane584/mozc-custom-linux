@@ -228,6 +228,71 @@ function Read-PeMachineArchFromFile {
     }
 }
 
+function Resolve-RealPath {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) {
+        return $Path
+    }
+    $current = $Path
+    for ($depth = 0; $depth -lt 16; $depth++) {
+        $probe = $current
+        $tailParts = New-Object System.Collections.Generic.List[string]
+        $resolvedThisPass = $false
+
+        while (-not [string]::IsNullOrWhiteSpace($probe)) {
+            $root = [System.IO.Path]::GetPathRoot($probe)
+            if ($probe -eq $root) {
+                break
+            }
+            $item = Get-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+            if ($null -ne $item) {
+                $isReparse = (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+                if ($isReparse) {
+                    $target = $null
+                    if ($null -ne $item.PSObject.Properties['LinkTarget'] -and -not [string]::IsNullOrWhiteSpace([string]$item.LinkTarget)) {
+                        $target = [string]$item.LinkTarget
+                    } elseif ($null -ne $item.PSObject.Properties['Target'] -and $null -ne $item.Target) {
+                        $rawTarget = @($item.Target)
+                        if ($rawTarget.Length -gt 0 -and -not [string]::IsNullOrWhiteSpace([string]$rawTarget[0])) {
+                            $target = [string]$rawTarget[0]
+                        }
+                    }
+                    if (-not [string]::IsNullOrWhiteSpace($target)) {
+                        if ($target.StartsWith('\\?\UNC\')) {
+                            $target = '\\' + $target.Substring(8)
+                        } elseif ($target.StartsWith('\\?\')) {
+                            $target = $target.Substring(4)
+                        }
+                        if (-not [System.IO.Path]::IsPathRooted($target)) {
+                            $parentDir = Split-Path -Parent $probe
+                            $target = [System.IO.Path]::GetFullPath((Join-Path -Path $parentDir -ChildPath $target))
+                        }
+                        $rebuilt = $target
+                        for ($i = $tailParts.Count - 1; $i -ge 0; $i--) {
+                            $rebuilt = Join-Path -Path $rebuilt -ChildPath $tailParts[$i]
+                        }
+                        $current = [System.IO.Path]::GetFullPath($rebuilt)
+                        $resolvedThisPass = $true
+                        break
+                    }
+                }
+            }
+            $leaf = Split-Path -Leaf $probe
+            $parent = Split-Path -Parent $probe
+            if ([string]::IsNullOrWhiteSpace($parent) -or $parent -eq $probe) {
+                break
+            }
+            $tailParts.Add($leaf)
+            $probe = $parent
+        }
+
+        if (-not $resolvedThisPass) {
+            break
+        }
+    }
+    return $current
+}
+
 function Read-RegistryValueByView {
     param(
         [Parameter(Mandatory = $true)]
@@ -438,6 +503,10 @@ function Initialize-MozcRuntimeDefaults {
         TestDirExists = {
             param([string]$Path)
             return (Test-Path -LiteralPath $Path -PathType Container)
+        }
+        ResolveRealPath = {
+            param([string]$Path)
+            return (Resolve-RealPath -Path $Path)
         }
         GetFileVersion = {
             param([string]$Path)
@@ -1483,6 +1552,11 @@ function Acquire-MsiLocalBuild {
             -Hint 'Inspect the bazelisk build output above.'
         return @{ Ok = $false; ExitCode = $rc }
     }
+    if (-not $script:DryRun) {
+        # Windows Installer rejects MSI paths traversed through NTFS junctions/symlinks
+        # such as Bazel's src/bazel-bin junction. Resolve to the real target path.
+        $msiPath = & $script:Runtime.ResolveRealPath $msiPath
+    }
 
     return @{
         Ok = $true
@@ -1698,7 +1772,12 @@ function Acquire-MsiLocalFile {
     } elseif ($expanded.StartsWith('~\') -or $expanded.StartsWith('~/')) {
         $expanded = Join-Path -Path $script:UserHomeDir -ChildPath $expanded.Substring(2)
     }
-    $fullPath = [System.IO.Path]::GetFullPath($expanded)
+    if ([System.IO.Path]::IsPathRooted($expanded)) {
+        $fullPath = [System.IO.Path]::GetFullPath($expanded)
+    } else {
+        $currentDir = (Get-Location -PSProvider FileSystem).ProviderPath
+        $fullPath = [System.IO.Path]::GetFullPath((Join-Path -Path $currentDir -ChildPath $expanded))
+    }
     if (-not $fullPath.ToLowerInvariant().EndsWith('.msi')) {
         $rc = Write-StepFailure -Step 'msi-validate' `
             -Message "Expected a .msi file, got: $fullPath" `
@@ -1711,10 +1790,13 @@ function Acquire-MsiLocalFile {
             -Hint 'Verify the path passed to -Msi.'
         return @{ Ok = $false; ExitCode = $rc }
     }
+    # Windows Installer rejects MSI paths traversed through NTFS junctions/symlinks
+    # (e.g. Bazel's src/bazel-bin junction). Resolve to the real target path.
+    $resolvedPath = & $script:Runtime.ResolveRealPath $fullPath
     return @{
         Ok = $true
         ExitCode = 0
-        MsiPath = $fullPath
+        MsiPath = $resolvedPath
         CleanupDir = ''
     }
 }

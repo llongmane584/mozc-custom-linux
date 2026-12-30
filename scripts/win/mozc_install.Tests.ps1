@@ -672,6 +672,50 @@ try {
         Assert-Equal $true $stepRes.Ok
         Assert-Equal $true $stepRes.RebootRecommended
         Assert-Contains '3010' (Get-CapturedOutText)
+
+        # Relative -Msi path must resolve against PowerShell's current location ($PWD),
+        # even when [System.Environment]::CurrentDirectory differs (e.g. after Set-Location).
+        Reset-CapturedOutput
+        $subDir = Join-Path -Path $CaseDir -ChildPath 'sub'
+        [void](New-Item -ItemType Directory -Path $subDir -Force)
+        $relTarget = Join-Path -Path $subDir -ChildPath 'Mozc64.msi'
+        [System.IO.File]::WriteAllText($relTarget, 'msi')
+        Push-Location -LiteralPath $CaseDir
+        try {
+            $rRel = Acquire-MsiLocalFile -MsiArg '.\sub\Mozc64.msi'
+            Assert-Equal $true $rRel.Ok "relative path failed: $(Get-CapturedErrText)"
+            Assert-Equal $relTarget $rRel.MsiPath
+        } finally {
+            Pop-Location
+        }
+
+        # MSI path traversed through an NTFS junction (like Bazel's src/bazel-bin)
+        # must resolve to the underlying real path so msiexec.exe can open it.
+        Reset-CapturedOutput
+        $realBinDir = Join-Path -Path $CaseDir -ChildPath 'real-bin'
+        $realInstallerDir = Join-PathParts @($realBinDir, 'win32', 'installer')
+        [void](New-Item -ItemType Directory -Path $realInstallerDir -Force)
+        $realMsi = Join-Path -Path $realInstallerDir -ChildPath 'Mozc64.msi'
+        [System.IO.File]::WriteAllText($realMsi, 'msi')
+        $junctionDir = Join-Path -Path $CaseDir -ChildPath 'bazel-bin-junction'
+        $junctionCreated = $false
+        try {
+            $null = New-Item -ItemType Junction -Path $junctionDir -Target $realBinDir -ErrorAction Stop
+            $junctionCreated = $true
+        } catch {
+            $junctionCreated = $false
+        }
+        if ($junctionCreated -and (Test-Path -LiteralPath $junctionDir -PathType Container)) {
+            try {
+                $viaJunction = Join-PathParts @($junctionDir, 'win32', 'installer', 'Mozc64.msi')
+                $rJunc = Acquire-MsiLocalFile -MsiArg $viaJunction
+                Assert-Equal $true $rJunc.Ok "junction path failed: $(Get-CapturedErrText)"
+                Assert-Equal $realMsi $rJunc.MsiPath
+            } finally {
+                # Remove the junction itself (without recursing) for Windows PowerShell 5.1 compatibility.
+                [System.IO.Directory]::Delete($junctionDir)
+            }
+        }
     }
 
     # --- 10. Verify tests ---
