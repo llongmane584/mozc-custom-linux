@@ -28,7 +28,7 @@ Create or edit `ignore_boundary_symbols.txt` in your Mozc user profile directory
 
 - **macOS**: `~/Library/Application Support/Mozc/ignore_boundary_symbols.txt`
 - **Linux**: `~/.config/mozc/ignore_boundary_symbols.txt`
-- **Windows**: `%LOCALAPPDATA%\Mozc\ignore_boundary_symbols.txt` (or `%USERPROFILE%\AppData\LocalLow\Mozc\ignore_boundary_symbols.txt` depending on build)
+- **Windows**: `%USERPROFILE%\AppData\LocalLow\Mozc\ignore_boundary_symbols.txt`
 
 ### File Format
 
@@ -55,4 +55,4 @@ To change the compiled-in defaults, edit `kDefaultBoundarySymbols` in `src/confi
 
 - **macOS (`Mozc.pkg`)**: Run `./scripts/mac/mozc_install.sh install` for a local build, trigger `CI for macOS` manually (`gh workflow run macos.yaml --ref <branch>`) and install with `./scripts/mac/mozc_install.sh install --from-ci`, or follow `docs/build_mozc_in_osx.md`.
 - **Linux (`mozc.zip`)**: Run `CI for Linux` manually on GitHub Actions or follow `docs/build_mozc_for_linux.md`.
-- **Windows**: Run `CI for Windows` manually on GitHub Actions or follow `docs/build_mozc_in_windows.md`.
+- **Windows (`Mozc64.msi`)**: Run `.\scripts\win\mozc_install.ps1 install` for a local build, trigger `CI for Windows` manually (`gh workflow run windows.yaml --ref <branch>`) and install with `.\scripts\win\mozc_install.ps1 install -FromCi`, or follow `docs/build_mozc_in_windows.md` / `scripts/win/README.md`.
