@@ -24,6 +24,10 @@ python build_tools/open.py bazel-bin/win32/installer/Mozc64.msi
 >
 > You can also download `Mozc64.msi` from GitHub Actions. Check
 > [Build with GitHub Actions](#build-with-github-actions) for details.
+>
+> For an all-in-one PowerShell CLI covering environment diagnostics, local
+> builds, GitHub Actions artifact downloads, installation, verification, and
+> uninstallation, see [scripts/win/README.md](../scripts/win/README.md).
 
 ## Setup
 
