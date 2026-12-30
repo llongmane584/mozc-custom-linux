@@ -80,6 +80,8 @@ inline constexpr wchar_t kIndicatorWindowClassName[] =
     L"GoogleJapaneseInputIndicatorWindow";
 inline constexpr wchar_t kInfolistWindowClassName[] =
     L"GoogleJapaneseInpuInfolistWindow";
+inline constexpr wchar_t kPreeditWindowClassName[] =
+    L"GoogleJapaneseInputPreeditWindow";
 // This UIWnd class name should be used by and only by the actual IMM32
 // version.  Make sure that |kIMEUIWndClassName| is different from
 // |kDummyIMEUIWndClassName| so that the dummy IME and the actual IME can
@@ -120,6 +122,7 @@ inline constexpr wchar_t kCompositionWindowClassName[] =
     L"MozcCompositionWindow";
 inline constexpr wchar_t kIndicatorWindowClassName[] = L"MozcIndicatorWindow";
 inline constexpr wchar_t kInfolistWindowClassName[] = L"MozcInfolistWindow";
+inline constexpr wchar_t kPreeditWindowClassName[] = L"MozcPreeditWindow";
 inline constexpr wchar_t kIMEUIWndClassName[] = L"MozcUIWindow";
 inline constexpr char kIPCPrefix[] = "\\\\.\\pipe\\mozc.";
 inline constexpr wchar_t kCandidateUIDescription[] = L"MozcCandidateUI";

@@ -42,6 +42,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -92,6 +93,8 @@ COLORREF GetTextColor(TextRenderer::FONT_TYPE type, uint32_t dpi) {
       return ToColorRef(infostyle.title_style().foreground_color());
     case TextRenderer::FONTSET_INFOLIST_DESCRIPTION:
       return ToColorRef(infostyle.description_style().foreground_color());
+    case TextRenderer::FONTSET_PREEDIT:
+      return RGB(26, 26, 31);
     default:
       break;
   }
@@ -111,6 +114,14 @@ LOGFONT GetLogFont(TextRenderer::FONT_TYPE type, uint32_t dpi) {
     }
     case TextRenderer::FONTSET_CANDIDATE: {
       font.lfHeight += (font.lfHeight > 0 ? 3 : -3);
+      font.lfWeight = FW_NORMAL;
+      return font;
+    }
+    case TextRenderer::FONTSET_PREEDIT: {
+      const LONG delta =
+          std::max<LONG>(1, static_cast<LONG>(std::lround(
+                                4.0 * GetDPIScalingFactor(dpi))));
+      font.lfHeight += (font.lfHeight > 0 ? delta : -delta);
       font.lfWeight = FW_NORMAL;
       return font;
     }
@@ -171,6 +182,8 @@ DWORD GetGdiDrawTextStyle(TextRenderer::FONT_TYPE type) {
              DT_NOPREFIX;
     case TextRenderer::FONTSET_INFOLIST_DESCRIPTION:
       return DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX;
+    case TextRenderer::FONTSET_PREEDIT:
+      return DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
     default:
       LOG(DFATAL) << "Unknown type: " << type;
       return 0;
@@ -282,6 +295,23 @@ class DirectWriteTextRenderer : public TextRenderer {
   void RenderTextList(HDC dc,
                       const absl::Span<const TextRenderingInfo> display_list,
                       FONT_TYPE font_type) const override {
+    RenderTextListWithRetry(dc, display_list, font_type,
+                            render_info_[font_type].color, std::nullopt,
+                            std::nullopt);
+  }
+
+  void RenderTextListWithColor(
+      HDC dc, const absl::Span<const TextRenderingInfo> display_list,
+      FONT_TYPE font_type, COLORREF color, const Rect& bounds,
+      const Rect& clip_rect) const override {
+    RenderTextListWithRetry(dc, display_list, font_type, color, bounds,
+                            clip_rect);
+  }
+
+  void RenderTextListWithRetry(
+      HDC dc, const absl::Span<const TextRenderingInfo> display_list,
+      FONT_TYPE font_type, COLORREF color, const std::optional<Rect>& bounds,
+      const std::optional<Rect>& clip_rect) const {
     constexpr size_t kMaxTrial = 3;
     size_t trial = 0;
     while (true) {
@@ -290,7 +320,8 @@ class DirectWriteTextRenderer : public TextRenderer {
         // This is not a recoverable error.
         return;
       }
-      const HRESULT hr = RenderTextListImpl(dc, display_list, font_type);
+      const HRESULT hr = RenderTextListImpl(dc, display_list, font_type, color,
+                                            bounds, clip_rect);
       if (hr == D2DERR_RECREATE_TARGET && trial < kMaxTrial) {
         // This is a recoverable error just by recreating the render target.
         dc_render_target_.reset();
@@ -305,12 +336,20 @@ class DirectWriteTextRenderer : public TextRenderer {
 
   HRESULT RenderTextListImpl(
       HDC dc, const absl::Span<const TextRenderingInfo> display_list,
-      FONT_TYPE font_type) const {
+      FONT_TYPE font_type, COLORREF color, const std::optional<Rect>& bounds,
+      const std::optional<Rect>& clip_rect) const {
     CRect total_rect;
-    for (const auto& item : display_list) {
-      const auto& item_rect = ToCRect(item.rect);
-      total_rect.right = std::max(total_rect.right, item_rect.right);
-      total_rect.bottom = std::max(total_rect.bottom, item_rect.bottom);
+    if (bounds.has_value()) {
+      total_rect = ToCRect(*bounds);
+    } else {
+      for (const auto& item : display_list) {
+        const auto& item_rect = ToCRect(item.rect);
+        total_rect.right = std::max(total_rect.right, item_rect.right);
+        total_rect.bottom = std::max(total_rect.bottom, item_rect.bottom);
+      }
+    }
+    if (total_rect.IsRectEmpty()) {
+      return S_OK;
     }
     HRESULT hr = S_OK;
     hr = dc_render_target_->BindDC(dc, &total_rect);
@@ -318,8 +357,8 @@ class DirectWriteTextRenderer : public TextRenderer {
       return hr;
     }
     wil::com_ptr_nothrow<ID2D1SolidColorBrush> brush;
-    hr = dc_render_target_->CreateSolidColorBrush(
-        ToD2DColor(render_info_[font_type].color), brush.put());
+    hr = dc_render_target_->CreateSolidColorBrush(ToD2DColor(color),
+                                                  brush.put());
     if (FAILED(hr)) {
       return hr;
     }
@@ -327,18 +366,32 @@ class DirectWriteTextRenderer : public TextRenderer {
         D2D1_DRAW_TEXT_OPTIONS_NONE | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
     dc_render_target_->BeginDraw();
     dc_render_target_->SetTransform(D2D1::Matrix3x2F::Identity());
+    const bool apply_clip = clip_rect.has_value() && !clip_rect->IsRectEmpty();
+    if (apply_clip) {
+      const D2D1_RECT_F d2d_clip = {
+          static_cast<float>(clip_rect->Left() - total_rect.left),
+          static_cast<float>(clip_rect->Top() - total_rect.top),
+          static_cast<float>(clip_rect->Right() - total_rect.left),
+          static_cast<float>(clip_rect->Bottom() - total_rect.top),
+      };
+      dc_render_target_->PushAxisAlignedClip(d2d_clip,
+                                             D2D1_ANTIALIAS_MODE_ALIASED);
+    }
     for (size_t i = 0; i < display_list.size(); ++i) {
       const auto& item = display_list[i];
       const D2D1_RECT_F render_rect = {
-          static_cast<float>(item.rect.Left()),
-          static_cast<float>(item.rect.Top()),
-          static_cast<float>(item.rect.Right()),
-          static_cast<float>(item.rect.Bottom()),
+          static_cast<float>(item.rect.Left() - total_rect.left),
+          static_cast<float>(item.rect.Top() - total_rect.top),
+          static_cast<float>(item.rect.Right() - total_rect.left),
+          static_cast<float>(item.rect.Bottom() - total_rect.top),
       };
       dc_render_target_->DrawText(
           item.text.data(), item.text.size(),
           render_info_[font_type].format_to_render.get(), render_rect,
           brush.get(), option);
+    }
+    if (apply_clip) {
+      dc_render_target_->PopAxisAlignedClip();
     }
     return dc_render_target_->EndDraw();
   }

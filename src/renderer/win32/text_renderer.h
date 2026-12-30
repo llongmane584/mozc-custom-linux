@@ -69,6 +69,7 @@ class TextRenderer {
     FONTSET_INFOLIST_CAPTION,
     FONTSET_INFOLIST_TITLE,
     FONTSET_INFOLIST_DESCRIPTION,
+    FONTSET_PREEDIT,
     SIZE_OF_FONT_TYPE,  // DO NOT DELETE THIS
   };
 
@@ -100,6 +101,12 @@ class TextRenderer {
   virtual void RenderTextList(HDC dc,
                               absl::Span<const TextRenderingInfo> display_list,
                               FONT_TYPE font_type) const = 0;
+  // Renders |display_list| with an explicit |color|, binding the Direct2D
+  // render target to |bounds| and clipping text output to |clip_rect|.
+  virtual void RenderTextListWithColor(
+      HDC dc, absl::Span<const TextRenderingInfo> display_list,
+      FONT_TYPE font_type, COLORREF color, const Rect& bounds,
+      const Rect& clip_rect) const = 0;
 };
 
 }  // namespace win32
