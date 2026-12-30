@@ -651,6 +651,22 @@ mozc_cc_library(
 )
 
 mozc_cc_library(
+    name = "tip_preedit_window_util",
+    srcs = ["tip_preedit_window_util.cc"],
+    hdrs = ["tip_preedit_window_util.h"],
+    tags = MOZC_TAGS.WIN_ONLY,
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = [
+        "//bazel/win32:user32",
+        "//protocol:commands_cc_proto",
+        "//protocol:renderer_cc_proto",
+        "//win32/base:preedit_window_config",
+        "@com_google_absl//absl/strings:string_view",
+        "@com_microsoft_wil//:wil",
+    ],
+)
+
+mozc_cc_library(
     # TODO(yuryu): Fix cyclic dependency between tip_ui_handler*.cc.
     name = "tip_ui_handler_impl",
     srcs = [
@@ -667,6 +683,7 @@ mozc_cc_library(
         ":tip_composition_util",
         ":tip_dll_module",
         ":tip_input_mode_manager",
+        ":tip_preedit_window_util",
         ":tip_private_context_h",
         ":tip_range_util",
         ":tip_status",
@@ -682,6 +699,7 @@ mozc_cc_library(
         "//protocol:renderer_cc_proto",
         "//renderer/win32:win32_renderer_client",
         "//win32/base:input_state",
+        "//win32/base:preedit_window_config",
         "@com_google_absl//absl/log:check",
         "@com_microsoft_wil//:wil",
     ],
@@ -853,6 +871,22 @@ mozc_cc_test(
         ":tip_enum_display_attributes",
         "//testing:gunit_main",
         "@com_microsoft_wil//:wil",
+    ],
+)
+
+mozc_cc_test(
+    name = "tip_preedit_window_util_test",
+    size = "small",
+    srcs = ["tip_preedit_window_util_test.cc"],
+    tags = MOZC_TAGS.WIN_ONLY,
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = [
+        ":tip_preedit_window_util",
+        "//protocol:commands_cc_proto",
+        "//protocol:renderer_cc_proto",
+        "//testing:gunit_main",
+        "//win32/base:preedit_window_config",
+        "@com_google_absl//absl/strings:string_view",
     ],
 )
 
