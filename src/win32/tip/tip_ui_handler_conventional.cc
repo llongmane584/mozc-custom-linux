@@ -34,6 +34,7 @@
 #include <windows.h>
 
 #include <cstddef>
+#include <string>
 #include <utility>
 
 #include "absl/log/check.h"
@@ -45,11 +46,14 @@
 #include "protocol/renderer_command.pb.h"
 #include "renderer/win32/win32_renderer_client.h"
 #include "win32/base/input_state.h"
+#include "win32/base/preedit_window_config.h"
 #include "win32/tip/tip_composition_util.h"
 #include "win32/tip/tip_dll_module.h"
 #include "win32/tip/tip_input_mode_manager.h"
+#include "win32/tip/tip_preedit_window_util.h"
 #include "win32/tip/tip_private_context.h"
 #include "win32/tip/tip_range_util.h"
+#include "win32/tip/tip_status.h"
 #include "win32/tip/tip_text_service.h"
 #include "win32/tip/tip_thread_context.h"
 #include "win32/tip/tip_ui_element_manager.h"
@@ -367,9 +371,30 @@ void UpdateCommand(TipTextService* text_service, ITfContext* context,
   BOOL thread_focus = FALSE;
   const HRESULT hr =
       text_service->GetThreadManager()->IsThreadFocus(&thread_focus);
-  if (SUCCEEDED(hr) && (thread_focus == FALSE)) {
-    command->set_visible(false);
+  const bool has_thread_focus = !(SUCCEEDED(hr) && (thread_focus == FALSE));
+
+  PreeditWindowDecisionContext decision_context;
+  decision_context.has_thread_focus = has_thread_focus;
+  decision_context.is_disabled_context =
+      (context == nullptr) || TipStatus::IsDisabledContext(context) ||
+      TipStatus::IsEmptyContext(context);
+  if (private_context != nullptr) {
+    const TipInputModeManager* input_mode_manager =
+        text_service->GetThreadContext()->GetInputModeManager();
+    decision_context.is_ime_open = input_mode_manager->GetEffectiveOpenClose();
+  } else {
+    decision_context.is_ime_open = false;
   }
+
+  const HWND target_window_handle =
+      app_info->has_target_window_handle()
+          ? WinUtil::DecodeWindowHandle(app_info->target_window_handle())
+          : nullptr;
+  const std::string process_name =
+      TipPreeditWindowUtil::ResolveTargetProcessName(target_window_handle);
+  PreeditWindowConfig preedit_window_config;
+  TipPreeditWindowUtil::ApplyPreeditWindowVisibility(
+      process_name, preedit_window_config, decision_context, command);
 }
 
 // This class is an implementation class for the ITfEditSession classes, which
@@ -384,7 +409,7 @@ class UpdateUiEditSessionImpl final : public TipComImplements<ITfEditSession> {
     bool no_layout = false;
     UpdateCommand(text_service_.get(), context_.get(), edit_cookie, &command,
                   &no_layout);
-    if (!no_layout || !command.visible()) {
+    if (TipPreeditWindowUtil::ShouldSendRendererCommand(command, no_layout)) {
       Win32RendererClient::OnUpdated(command);
     }
     return S_OK;
@@ -435,6 +460,7 @@ void TipUiHandlerConventional::OnFocusChange(
     RendererCommand command;
     command.set_type(RendererCommand::UPDATE);
     command.set_visible(false);
+    command.set_show_preedit_window(false);
     Win32RendererClient::OnUpdated(command);
     return;
   }
@@ -455,7 +481,7 @@ bool TipUiHandlerConventional::Update(TipTextService* text_service,
   RendererCommand command;
   bool no_layout = false;
   UpdateCommand(text_service, context, read_cookie, &command, &no_layout);
-  if (!no_layout || !command.visible()) {
+  if (TipPreeditWindowUtil::ShouldSendRendererCommand(command, no_layout)) {
     Win32RendererClient::OnUpdated(command);
   }
   return true;
