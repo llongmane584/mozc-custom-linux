@@ -44,6 +44,7 @@
 #include "renderer/win32/candidate_window.h"
 #include "renderer/win32/indicator_window.h"
 #include "renderer/win32/infolist_window.h"
+#include "renderer/win32/preedit_window.h"
 #include "renderer/win32/text_renderer.h"
 #include "renderer/win32/win32_dpi_util.h"
 #include "renderer/win32/win32_renderer_util.h"
@@ -66,6 +67,7 @@ WindowManager::WindowManager(TextRenderer* text_renderer)
       cascading_window_(std::make_unique<CandidateWindow>(text_renderer)),
       indicator_window_(std::make_unique<IndicatorWindow>()),
       infolist_window_(std::make_unique<InfolistWindow>(text_renderer)),
+      preedit_window_(std::make_unique<PreeditWindow>(text_renderer)),
       layout_manager_(std::make_unique<LayoutManager>()),
       send_command_interface_(nullptr),
       last_position_(kInvalidMousePosition),
@@ -78,6 +80,7 @@ void WindowManager::Initialize() {
   DCHECK(!main_window_->IsWindow());
   DCHECK(!cascading_window_->IsWindow());
   DCHECK(!infolist_window_->IsWindow());
+  DCHECK(!preedit_window_->IsWindow());
 
   main_window_->Create(nullptr);
   main_window_->ShowWindow(SW_HIDE);
@@ -86,18 +89,22 @@ void WindowManager::Initialize() {
   indicator_window_->Initialize();
   infolist_window_->Create(nullptr);
   infolist_window_->ShowWindow(SW_HIDE);
+  preedit_window_->Create(nullptr);
+  preedit_window_->ShowWindow(SW_HIDE);
 }
 
 void WindowManager::AsyncHideAllWindows() {
   cascading_window_->ShowWindowAsync(SW_HIDE);
   main_window_->ShowWindowAsync(SW_HIDE);
   infolist_window_->ShowWindowAsync(SW_HIDE);
+  preedit_window_->ShowWindowAsync(SW_HIDE);
 }
 
 void WindowManager::AsyncQuitAllWindows() {
   cascading_window_->PostMessage(WM_CLOSE, 0, 0);
   main_window_->PostMessage(WM_CLOSE, 0, 0);
   infolist_window_->PostMessage(WM_CLOSE, 0, 0);
+  preedit_window_->PostMessage(WM_CLOSE, 0, 0);
 }
 
 void WindowManager::DestroyAllWindows() {
@@ -111,6 +118,9 @@ void WindowManager::DestroyAllWindows() {
   if (infolist_window_->IsWindow()) {
     infolist_window_->DestroyWindow();
   }
+  if (preedit_window_->IsWindow()) {
+    preedit_window_->DestroyWindow();
+  }
 }
 
 void WindowManager::HideAllWindows() {
@@ -118,6 +128,7 @@ void WindowManager::HideAllWindows() {
   cascading_window_->ShowWindow(SW_HIDE);
   indicator_window_->Hide();
   infolist_window_->DelayHide(0);
+  preedit_window_->ShowWindow(SW_HIDE);
 }
 
 // TODO(yukawa): Refactor this method by making a new method in LayoutManager
@@ -128,10 +139,7 @@ void WindowManager::UpdateLayout(const commands::RendererCommand& command) {
 
   // Hide all UI elements if |command.visible()| is false.
   if (!command.visible()) {
-    cascading_window_->ShowWindow(SW_HIDE);
-    main_window_->ShowWindow(SW_HIDE);
-    indicator_window_->Hide();
-    infolist_window_->DelayHide(0);
+    HideAllWindows();
     return;
   }
 
@@ -155,7 +163,9 @@ void WindowManager::UpdateLayout(const commands::RendererCommand& command) {
       ((app_info.ui_visibilities() & ApplicationInfo::ShowSuggestWindow) ==
        ApplicationInfo::ShowSuggestWindow);
 
-  CandidateWindowLayout candidate_layout;
+  const bool preedit_visible = command.show_preedit_window() &&
+                               output.has_preedit() &&
+                               output.preedit().segment_size() > 0;
 
   bool is_suggest = false;
   bool is_convert_or_predict = false;
@@ -176,52 +186,44 @@ void WindowManager::UpdateLayout(const commands::RendererCommand& command) {
   }
 
   // Currently the indicator will be displayed if and only if no other window
-  // (suggestion, prediction, nor conversion) is not displayed.
-  if (is_suggest || is_convert_or_predict) {
+  // (floating preedit, suggestion, prediction, nor conversion) is displayed.
+  if (preedit_visible || is_suggest || is_convert_or_predict) {
     indicator_window_->Hide();
   } else if (app_info.has_indicator_info()) {
     indicator_window_->OnUpdate(command, layout_manager_.get());
   }
 
-  if (!output.has_candidate_window()) {
-    // Hide candidate windows because there is no candidate to be displayed.
+  bool candidate_visible = false;
+  if (output.has_candidate_window() &&
+      output.candidate_window().candidate_size() > 0) {
+    if (is_suggest) {
+      candidate_visible = show_suggest;
+    } else if (is_convert_or_predict) {
+      candidate_visible = show_candidate;
+    } else {
+      candidate_visible = true;
+    }
+  }
+
+  if (!preedit_visible && !candidate_visible) {
+    preedit_window_->ShowWindow(SW_HIDE);
     cascading_window_->ShowWindow(SW_HIDE);
     main_window_->ShowWindow(SW_HIDE);
     infolist_window_->DelayHide(0);
     return;
   }
 
-  if (is_suggest && !show_suggest) {
-    // The candidate list is for suggestion but the visibility bit is off.
-    cascading_window_->ShowWindow(SW_HIDE);
-    main_window_->ShowWindow(SW_HIDE);
-    infolist_window_->DelayHide(0);
-    return;
-  }
-
-  if (is_convert_or_predict && !show_candidate) {
-    // The candidate list is for conversion or prediction but the visibility
-    // bit is off.
-    cascading_window_->ShowWindow(SW_HIDE);
-    main_window_->ShowWindow(SW_HIDE);
-    infolist_window_->DelayHide(0);
-    return;
-  }
-
-  const commands::CandidateWindow& candidate_window = output.candidate_window();
-  if (candidate_window.candidate_size() == 0) {
-    cascading_window_->ShowWindow(SW_HIDE);
-    main_window_->ShowWindow(SW_HIDE);
-    infolist_window_->DelayHide(0);
-    return;
-  }
-
-  if (!candidate_layout.initialized()) {
-    candidate_layout.Clear();
+  CandidateWindowLayout candidate_layout;
+  candidate_layout.Clear();
+  if (preedit_visible) {
+    layout_manager_->LayoutCandidateWindowWithFallback(app_info,
+                                                       &candidate_layout);
+  } else {
     layout_manager_->LayoutCandidateWindow(app_info, &candidate_layout);
   }
 
   if (!candidate_layout.initialized()) {
+    preedit_window_->ShowWindow(SW_HIDE);
     cascading_window_->ShowWindow(SW_HIDE);
     main_window_->ShowWindow(SW_HIDE);
     infolist_window_->DelayHide(0);
@@ -234,23 +236,17 @@ void WindowManager::UpdateLayout(const commands::RendererCommand& command) {
   const Point target_point(candidate_layout.position().x,
                            candidate_layout.position().y);
 
-  // Sync all windows to the DPI of the monitor where the candidate window
-  // is about to be placed. This makes their first-frame layout correct when
-  // the target app is on a different-DPI monitor than where the windows were
-  // last shown — WM_DPICHANGED would otherwise fire only during the
-  // subsequent SetWindowPos, after the size has already been computed at
-  // the stale DPI.
+  // Sync all windows to the DPI of the monitor where the UI is about to be
+  // placed. This makes their first-frame layout correct when the target app
+  // is on a different-DPI monitor than where the windows were last shown —
+  // WM_DPICHANGED would otherwise fire only during the subsequent
+  // SetWindowPos, after the size has already been computed at the stale DPI.
   const uint32_t target_dpi = GetDpiForPoint(target_point.x, target_point.y);
   text_renderer_->OnDpiChanged(target_dpi);
+  preedit_window_->UpdateDpi(target_dpi);
   main_window_->UpdateDpi(target_dpi);
   cascading_window_->UpdateDpi(target_dpi);
   infolist_window_->UpdateDpi(target_dpi);
-
-  if (candidate_changed &&
-      (candidate_window.display_type() == commands::MAIN)) {
-    main_window_->UpdateLayout(candidate_window);
-  }
-  const Size main_window_size = main_window_->GetLayoutSize();
 
   // Obtain the monitor's working area
   Rect working_area;
@@ -262,36 +258,90 @@ void WindowManager::UpdateLayout(const commands::RendererCommand& command) {
     }
   }
 
-  // We prefer the left position of candidate strings is aligned to
-  // that of preedit.
-  const Point main_window_zero_point(
-      main_window_->GetCandidateColumnInClientCord().Left(), 0);
+  const CRect exclude_crect(candidate_layout.exclude_region());
+  const Rect cursor_exclude_rect(exclude_crect.left, exclude_crect.top,
+                                 exclude_crect.Width(), exclude_crect.Height());
+  const bool vertical = (LayoutManager::GetWritingDirection(app_info) ==
+                         LayoutManager::VERTICAL_WRITING);
 
+  const DWORD set_windows_pos_flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
+  bool preedit_shown = false;
   Rect main_window_rect;
-  {
-    // Equating |exclusion_area| with |preedit_rect| generally works well and
-    // makes most of users happy.
-    const CRect rect(candidate_layout.exclude_region());
-    const Rect preedit_rect(rect.left, rect.top, rect.Width(), rect.Height());
-    const bool vertical = (LayoutManager::GetWritingDirection(app_info) ==
-                           LayoutManager::VERTICAL_WRITING);
+
+  if (preedit_visible) {
+    preedit_window_->UpdateLayout(output.preedit());
+    const Size preedit_window_size = preedit_window_->GetLayoutSize();
+    if (preedit_window_size.width > 0 && preedit_window_size.height > 0) {
+      Size main_window_size;
+      if (candidate_visible) {
+        const commands::CandidateWindow& candidate_window =
+            output.candidate_window();
+        if (candidate_changed &&
+            (candidate_window.display_type() == commands::MAIN)) {
+          main_window_->UpdateLayout(candidate_window);
+        }
+        main_window_size = main_window_->GetLayoutSize();
+      }
+
+      const FloatingWindowRects floating_rects = CalculateFloatingWindowRects(
+          cursor_exclude_rect, preedit_window_size, candidate_visible,
+          main_window_size, working_area, vertical, target_dpi);
+
+      preedit_window_->SetWindowPos(
+          HWND_TOPMOST, floating_rects.preedit_rect.Left(),
+          floating_rects.preedit_rect.Top(),
+          floating_rects.preedit_rect.Width(),
+          floating_rects.preedit_rect.Height(), set_windows_pos_flags);
+      preedit_window_->SendMessageW(WM_NCACTIVATE, FALSE);
+      preedit_window_->Invalidate();
+      preedit_shown = true;
+
+      if (candidate_visible) {
+        main_window_rect = floating_rects.candidate_rect;
+      }
+    } else {
+      preedit_window_->ShowWindow(SW_HIDE);
+    }
+  } else {
+    preedit_window_->ShowWindow(SW_HIDE);
+  }
+
+  if (!candidate_visible) {
+    cascading_window_->ShowWindow(SW_HIDE);
+    main_window_->ShowWindow(SW_HIDE);
+    infolist_window_->DelayHide(0);
+    return;
+  }
+
+  const commands::CandidateWindow& candidate_window = output.candidate_window();
+  if (!preedit_shown) {
+    if (candidate_changed &&
+        (candidate_window.display_type() == commands::MAIN)) {
+      main_window_->UpdateLayout(candidate_window);
+    }
+    const Size main_window_size = main_window_->GetLayoutSize();
+
+    // We prefer the left position of candidate strings is aligned to
+    // that of preedit.
+    const Point main_window_zero_point(
+        main_window_->GetCandidateColumnInClientCord().Left(), 0);
+
     // Sometimes |target_point| is set to the top-left of the exclusion area
     // but WindowUtil does not support this case yet.
-    // As a workaround, use |preedit_rect.Bottom()| for y-coordinate of the
-    // |target_point|.
+    // As a workaround, use |cursor_exclude_rect.Bottom()| for y-coordinate of
+    // the |target_point|.
     // TODO(yukawa): Fix WindowUtil to support this case.
     // TODO(yukawa): Add more unit tests.
     Point new_target_point = target_point;
     if (!vertical) {
-      new_target_point.y = preedit_rect.Bottom();
+      new_target_point.y = cursor_exclude_rect.Bottom();
     }
     main_window_rect =
         WindowUtil::GetWindowRectForMainWindowFromTargetPointAndPreedit(
-            new_target_point, preedit_rect, main_window_size,
+            new_target_point, cursor_exclude_rect, main_window_size,
             main_window_zero_point, working_area, vertical);
   }
 
-  const DWORD set_windows_pos_flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
   main_window_->SetWindowPos(HWND_TOPMOST, main_window_rect.Left(),
                              main_window_rect.Top(), main_window_rect.Width(),
                              main_window_rect.Height(), set_windows_pos_flags);
@@ -403,7 +453,7 @@ void WindowManager::UpdateLayout(const commands::RendererCommand& command) {
 
 bool WindowManager::IsAvailable() const {
   return main_window_->IsWindow() && cascading_window_->IsWindow() &&
-         infolist_window_->IsWindow();
+         infolist_window_->IsWindow() && preedit_window_->IsWindow();
 }
 
 void WindowManager::SetSendCommandInterface(

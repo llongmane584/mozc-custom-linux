@@ -293,6 +293,7 @@ mozc_cc_library(
         ":candidate_window",
         ":indicator_window",
         ":infolist_window",
+        ":preedit_window",
         ":text_renderer",
         ":win32_dpi_util",
         ":win32_renderer_util",
@@ -340,8 +341,11 @@ mozc_cc_library(
     target_compatible_with = ["@platforms//os:windows"],
     visibility = ["//visibility:private"],
     deps = [
+        ":win32_dpi_util",
+        "//base:coordinates",
         "//base:system_util",
         "//protocol:renderer_cc_proto",
+        "//renderer:window_util",
         "@com_google_absl//absl/log",
         "@com_google_absl//absl/log:check",
     ],
@@ -369,6 +373,7 @@ mozc_cc_test(
     target_compatible_with = ["@platforms//os:windows"],
     deps = [
         ":win32_renderer_util",
+        "//base:coordinates",
         "//protocol:commands_cc_proto",
         "//protocol:renderer_cc_proto",
         "//testing:gunit_main",
