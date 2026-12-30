@@ -335,6 +335,29 @@ bool FilePreeditWindowConfigStorage::Write(absl::string_view content) {
   return true;
 }
 
+FallbackPreeditWindowConfigStorage::FallbackPreeditWindowConfigStorage(
+    PreeditWindowConfigStorage* primary_storage,
+    FallbackWriter fallback_writer)
+    : primary_storage_(primary_storage),
+      fallback_writer_(std::move(fallback_writer)) {}
+
+std::optional<std::string> FallbackPreeditWindowConfigStorage::Read() const {
+  if (primary_storage_ == nullptr) {
+    return std::nullopt;
+  }
+  return primary_storage_->Read();
+}
+
+bool FallbackPreeditWindowConfigStorage::Write(absl::string_view content) {
+  if (primary_storage_ != nullptr && primary_storage_->Write(content)) {
+    return true;
+  }
+  if (fallback_writer_) {
+    return fallback_writer_(content);
+  }
+  return false;
+}
+
 PreeditWindowConfig::PreeditWindowConfig(PreeditWindowConfigStorage* storage)
     : custom_storage_(storage) {}
 

@@ -192,7 +192,10 @@ mozc_cc_library(
     ] + mozc_select_enable_session_watchdog([
         "//base:process",
         ":session_watch_dog",
-    ]),
+    ]) + select({
+        "@platforms//os:windows": ["//win32/base:preedit_window_config"],
+        "//conditions:default": [],
+    }),
 )
 
 mozc_cc_library(
@@ -255,7 +258,10 @@ mozc_cc_test(
     ] + mozc_select_enable_supplemental_model([
         "//supplemental_model:supplemental_model_factory",
         "//supplemental_model:supplemental_model_registration",
-    ]),
+    ]) + select({
+        "@platforms//os:windows": ["//win32/base:preedit_window_config"],
+        "//conditions:default": [],
+    }),
 )
 
 mozc_cc_library(

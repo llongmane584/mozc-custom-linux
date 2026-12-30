@@ -113,6 +113,10 @@ class ClientInterface {
   virtual bool GetConfig(config::Config* config) = 0;
   virtual bool SetConfig(const config::Config& config) = 0;
 
+  // Persists Windows floating preedit window config via mozc_server as a
+  // fallback for sandboxed/AppContainer clients.
+  virtual bool SetPreeditWindowConfig(absl::string_view content) = 0;
+
   // Clear history data
   virtual bool ClearUserHistory() = 0;
   virtual bool ClearUserPrediction() = 0;

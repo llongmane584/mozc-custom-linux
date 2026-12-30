@@ -146,6 +146,26 @@ class FilePreeditWindowConfigStorage final : public PreeditWindowConfigStorage {
   std::string config_filename_;
 };
 
+// Storage wrapper that attempts writes via |primary_storage| first and falls
+// back to |fallback_writer| if direct writing fails (e.g., when running inside
+// an AppContainer sandbox such as Windows Terminal or UWP apps).
+class FallbackPreeditWindowConfigStorage final
+    : public PreeditWindowConfigStorage {
+ public:
+  using FallbackWriter = std::function<bool(absl::string_view)>;
+
+  FallbackPreeditWindowConfigStorage(
+      PreeditWindowConfigStorage* primary_storage,
+      FallbackWriter fallback_writer);
+
+  std::optional<std::string> Read() const override;
+  bool Write(absl::string_view content) override;
+
+ private:
+  PreeditWindowConfigStorage* primary_storage_ = nullptr;
+  FallbackWriter fallback_writer_;
+};
+
 // High-level configuration manager backed by PreeditWindowConfigStorage.
 class PreeditWindowConfig {
  public:

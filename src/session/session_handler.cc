@@ -68,6 +68,10 @@
 #include "session/session_watch_dog.h"
 #endif  // MOZC_DISABLE_SESSION_WATCHDOG
 
+#ifdef _WIN32
+#include "win32/base/preedit_window_config.h"
+#endif  // _WIN32
+
 // TODO(b/275437228): Convert this to use `absl::Duration`. Note that existing
 // clients assume a negative value means we do not timeout at all.
 ABSL_FLAG(int32_t, timeout, -1,
@@ -309,6 +313,22 @@ bool SessionHandler::SetConfig(commands::Command* command) {
   return true;
 }
 
+bool SessionHandler::SetPreeditWindowConfig(commands::Command* command) {
+#ifdef _WIN32
+  if (!command->input().has_preedit_window_config_content()) {
+    LOG(WARNING) << "preedit_window_config_content is empty";
+    return false;
+  }
+  const win32::PreeditWindowConfigData parsed =
+      win32::ParsePreeditWindowConfig(
+          command->input().preedit_window_config_content());
+  win32::PreeditWindowConfig config;
+  return config.Save(parsed);
+#else   // _WIN32
+  return false;
+#endif  // _WIN32
+}
+
 bool SessionHandler::SetRequest(commands::Command* command) {
   MOZC_VLOG(1) << "Setting client's request";
   if (!command->input().has_request()) {
@@ -361,6 +381,9 @@ bool SessionHandler::EvalCommand(commands::Command* command) {
       break;
     case commands::Input::SET_CONFIG:
       eval_succeeded = SetConfig(command);
+      break;
+    case commands::Input::SET_PREEDIT_WINDOW_CONFIG:
+      eval_succeeded = SetPreeditWindowConfig(command);
       break;
     case commands::Input::SET_REQUEST:
       eval_succeeded = SetRequest(command);

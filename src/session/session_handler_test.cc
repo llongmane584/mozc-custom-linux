@@ -63,6 +63,10 @@
 #include "testing/mozctest.h"
 #include "testing/test_peer.h"
 
+#ifdef _WIN32
+#include "win32/base/preedit_window_config.h"
+#endif  // _WIN32
+
 ABSL_DECLARE_FLAG(int32_t, max_session_size);
 ABSL_DECLARE_FLAG(int32_t, create_session_min_interval);
 ABSL_DECLARE_FLAG(int32_t, last_command_timeout);
@@ -1022,5 +1026,39 @@ TEST_F(SessionHandlerTest, AddUserHistory) {
   EXPECT_EQ(add_command.output().error_code(),
             commands::Output::SESSION_FAILURE);
 }
+
+#ifdef _WIN32
+TEST_F(SessionHandlerTest, SetPreeditWindowConfig) {
+  auto engine = std::make_unique<MockEngine>();
+  EXPECT_CALL(*engine, Reload()).WillRepeatedly(Return(true));
+  SessionHandler handler(std::move(engine));
+
+  // Missing content fails.
+  commands::Command missing_command;
+  missing_command.mutable_input()->set_type(
+      commands::Input::SET_PREEDIT_WINDOW_CONFIG);
+  EXPECT_TRUE(handler.EvalCommand(&missing_command));
+  EXPECT_EQ(missing_command.output().error_code(),
+            commands::Output::SESSION_FAILURE);
+
+  // Valid serialized content is sanitized and persisted to user profile.
+  commands::Command save_command;
+  save_command.mutable_input()->set_type(
+      commands::Input::SET_PREEDIT_WINDOW_CONFIG);
+  save_command.mutable_input()->set_preedit_window_config_content(
+      "mode=always\nadditional=MyApp.EXE\nexcluded=WindowsTerminal.exe\n"
+      "unknown_key=ignored\n");
+  EXPECT_TRUE(handler.EvalCommand(&save_command));
+  EXPECT_EQ(save_command.output().error_code(),
+            commands::Output::SESSION_SUCCESS);
+
+  win32::PreeditWindowConfig persisted;
+  EXPECT_EQ(persisted.LoadMode(), win32::PreeditWindowMode::kAlways);
+  EXPECT_EQ(persisted.LoadAdditionalProcesses(),
+            win32::ProcessNameSet({"myapp.exe"}));
+  EXPECT_EQ(persisted.LoadExcludedProcesses(),
+            win32::ProcessNameSet({"windowsterminal.exe"}));
+}
+#endif  // _WIN32
 
 }  // namespace mozc

@@ -49,6 +49,7 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/functional/any_invocable.h"
 #include "absl/log/log.h"
+#include "absl/strings/string_view.h"
 #include "base/const.h"
 #include "base/process.h"
 #include "base/update_util.h"
@@ -57,7 +58,10 @@
 #include "base/win32/hresult.h"
 #include "base/win32/hresultor.h"
 #include "base/win32/win_util.h"
+#include "client/client.h"
+#include "client/client_interface.h"
 #include "protocol/commands.pb.h"
+#include "win32/base/preedit_window_config.h"
 #include "win32/base/win32_window_util.h"
 #include "win32/tip/tip_display_attributes.h"
 #include "win32/tip/tip_dll_module.h"
@@ -68,6 +72,7 @@
 #include "win32/tip/tip_keyevent_handler.h"
 #include "win32/tip/tip_lang_bar.h"
 #include "win32/tip/tip_lang_bar_callback.h"
+#include "win32/tip/tip_preedit_window_util.h"
 #include "win32/tip/tip_preferred_touch_keyboard.h"
 #include "win32/tip/tip_private_context.h"
 #include "win32/tip/tip_reconvert_function.h"
@@ -919,10 +924,31 @@ class TipTextServiceImpl
       case TipLangBarCallback::kHelp:
         // Open the about dialog.
         return Process::OpenBrowser(kHelpUrl) ? S_OK : E_FAIL;
+      case TipLangBarCallback::kPreeditWindowHeader:
+      case TipLangBarCallback::kPreeditWindowAuto:
+      case TipLangBarCallback::kPreeditWindowAlways:
+      case TipLangBarCallback::kPreeditWindowOff:
+      case TipLangBarCallback::kPreeditWindowToggleApp: {
+        FilePreeditWindowConfigStorage file_storage;
+        FallbackPreeditWindowConfigStorage storage(
+            &file_storage, [this](absl::string_view content) {
+              return PersistPreeditWindowConfigViaServer(content);
+            });
+        PreeditWindowConfig config(&storage);
+        const std::string process_name = ResolveCurrentTargetProcessName();
+        bool updated = false;
+        HandlePreeditWindowMenuSelect(menu_id, process_name, &config, &updated);
+        langbar_.UpdatePreeditWindowMenu(config.Load(), process_name);
+        if (updated) {
+          PostUIUpdateMessage();
+        }
+        return S_OK;
+      }
       default:
         return S_OK;
     }
   }
+  void OnMenuOpen() override { RefreshPreeditWindowMenu(); }
   STDMETHODIMP OnItemClick(const wchar_t* description) override {
     // Change input mode to be consistent with MSIME 2012 on Windows 8.
     const bool open =
@@ -1117,9 +1143,62 @@ class TipTextServiceImpl
     return result;
   }
 
-  HRESULT InitLanguageBar() { return langbar_.InitLangBar(this); }
+  HRESULT InitLanguageBar() {
+    const HRESULT result = langbar_.InitLangBar(this);
+    if (SUCCEEDED(result)) {
+      RefreshPreeditWindowMenu();
+    }
+    return result;
+  }
 
   HRESULT UninitLanguageBar() { return langbar_.UninitLangBar(); }
+
+  std::string ResolveCurrentTargetProcessName() {
+    HWND target_window = nullptr;
+    if (thread_mgr_) {
+      wil::com_ptr_nothrow<ITfDocumentMgr> document_mgr;
+      if (SUCCEEDED(thread_mgr_->GetFocus(&document_mgr)) && document_mgr) {
+        wil::com_ptr_nothrow<ITfContext> context;
+        if (SUCCEEDED(document_mgr->GetTop(&context)) && context) {
+          wil::com_ptr_nothrow<ITfContextView> context_view;
+          if (SUCCEEDED(context->GetActiveView(&context_view)) &&
+              context_view) {
+            context_view->GetWnd(&target_window);
+          }
+        }
+      }
+    }
+    return TipPreeditWindowUtil::ResolveTargetProcessName(target_window);
+  }
+
+  void RefreshPreeditWindowMenu() {
+    if (!langbar_.IsInitialized()) {
+      return;
+    }
+    PreeditWindowConfig config;
+    langbar_.UpdatePreeditWindowMenu(config.Load(),
+                                     ResolveCurrentTargetProcessName());
+  }
+
+  bool PersistPreeditWindowConfigViaServer(absl::string_view content) {
+    if (TipPrivateContext* private_context = GetFocusedPrivateContext();
+        private_context != nullptr &&
+        private_context->GetClient() != nullptr) {
+      if (private_context->GetClient()->SetPreeditWindowConfig(content)) {
+        return true;
+      }
+    }
+    std::unique_ptr<client::ClientInterface> client(
+        client::ClientFactory::NewClient());
+    if (client == nullptr) {
+      return false;
+    }
+    client->set_suppress_error_dialog(true);
+    if (!client->EnsureConnection()) {
+      return false;
+    }
+    return client->SetPreeditWindowConfig(content);
+  }
 
   HRESULT InitKeyEventSink() {
     if (thread_mgr_ == nullptr) {

@@ -77,26 +77,53 @@ HICON LoadIconFromResource(HINSTANCE instance, UINT icon_id) {
                                         LR_CREATEDIBSECTION));
 }
 
+bool IsInputModeItemId(UINT item_id) {
+  switch (item_id) {
+    case TipLangBarCallback::kDirect:
+    case TipLangBarCallback::kHiragana:
+    case TipLangBarCallback::kFullKatakana:
+    case TipLangBarCallback::kHalfAlphanumeric:
+    case TipLangBarCallback::kFullAlphanumeric:
+    case TipLangBarCallback::kHalfKatakana:
+      return true;
+    default:
+      return false;
+  }
+}
+
+std::wstring LoadStringFromResource(HINSTANCE instance, UINT text_id) {
+  if (instance == nullptr || text_id == 0) {
+    return L"";
+  }
+  wchar_t buffer[256] = {};
+  const int length = ::LoadStringW(instance, text_id, buffer,
+                                   static_cast<int>(std::size(buffer)));
+  if (length <= 0) {
+    return L"";
+  }
+  return std::wstring(buffer, static_cast<size_t>(length));
+}
+
 }  // namespace
 
 HRESULT TipLangBarMenuDataArray::Init(HINSTANCE instance,
                                       const TipLangBarMenuItem* menu,
                                       int count) {
   HRESULT result = S_OK;
+  data_.clear();
 
   // Attach menu texts and icons.
   for (int i = 0; i < count; ++i) {
     TipLangBarMenuData data = {};
     if ((menu[i].flags_ & TF_LBMENUF_SEPARATOR) == 0) {
       // Retrieve the menu text and button icon.
-      ::LoadString(instance, menu[i].text_id_, &data.text_[0],
-                   std::size(data.text_));
+      data.text_ = LoadStringFromResource(instance, menu[i].text_id_);
     }
     data.flags_ = menu[i].flags_;
     data.item_id_ = menu[i].item_id_;
     data.text_id_ = menu[i].text_id_;
     data.icon_id_ = menu[i].icon_id_;
-    data_.push_back(data);
+    data_.push_back(std::move(data));
   }
 
   return result;
@@ -109,6 +136,34 @@ TipLangBarMenuData* TipLangBarMenuDataArray::data(size_t i) {
     return nullptr;
   }
   return &data_[i];
+}
+
+const TipLangBarMenuData* TipLangBarMenuDataArray::data(size_t i) const {
+  if (i >= size()) {
+    return nullptr;
+  }
+  return &data_[i];
+}
+
+TipLangBarMenuData* TipLangBarMenuDataArray::FindByItemId(UINT item_id) {
+  for (TipLangBarMenuData& entry : data_) {
+    if (entry.item_id_ == item_id &&
+        (entry.flags_ & TF_LBMENUF_SEPARATOR) == 0) {
+      return &entry;
+    }
+  }
+  return nullptr;
+}
+
+const TipLangBarMenuData* TipLangBarMenuDataArray::FindByItemId(
+    UINT item_id) const {
+  for (const TipLangBarMenuData& entry : data_) {
+    if (entry.item_id_ == item_id &&
+        (entry.flags_ & TF_LBMENUF_SEPARATOR) == 0) {
+      return &entry;
+    }
+  }
+  return nullptr;
 }
 
 // Implements the constructor of the TipLangBarButton class.
@@ -184,47 +239,36 @@ STDMETHODIMP TipLangBarButton::OnClick(TfLBIClick click, POINT point,
     return S_OK;
   }
 
+  if (lang_bar_callback_) {
+    lang_bar_callback_->OnMenuOpen();
+  }
+
   wil::unique_hmenu menu(::CreatePopupMenu());
   for (size_t i = 0; i < menu_data_size(); ++i) {
     TipLangBarMenuData* data = menu_data(i);
     const UINT id = static_cast<UINT>(data->item_id_);
     MENUITEMINFO info = {};
     info.cbSize = CCSIZEOF_STRUCT(MENUITEMINFO, hbmpItem);
-    if (data->flags_ == TF_LBMENUF_SEPARATOR) {
+    if ((data->flags_ & TF_LBMENUF_SEPARATOR) != 0) {
       info.fMask |= MIIM_FTYPE;
       info.fType |= MFT_SEPARATOR;
     } else {
-      info.fMask |= MIIM_ID;
+      info.fMask |= MIIM_ID | MIIM_FTYPE | MIIM_STRING | MIIM_STATE;
       info.wID = id;
-
-      info.fMask |= MIIM_FTYPE;
       info.fType |= MFT_STRING;
+      info.dwTypeData = data->text_.data();
 
-      info.fMask |= MIIM_STRING;
-      info.dwTypeData = data->text_;
+      if ((data->flags_ & TF_LBMENUF_RADIOCHECKED) != 0) {
+        info.fState |= MFS_CHECKED;
+        info.fType |= MFT_RADIOCHECK;
+      } else if ((data->flags_ & TF_LBMENUF_CHECKED) != 0) {
+        info.fState |= MFS_CHECKED;
+      }
 
-      switch (data->flags_) {
-        case TF_LBMENUF_RADIOCHECKED:
-          info.fMask |= MIIM_STATE;
-          info.fState |= MFS_CHECKED;
-          info.fMask |= MIIM_FTYPE;
-          info.fType |= MFT_RADIOCHECK;
-          break;
-        case TF_LBMENUF_CHECKED:
-          info.fMask |= MIIM_STATE;
-          info.fState |= MFS_CHECKED;
-          break;
-        case TF_LBMENUF_SUBMENU:
-          // TODO(yukawa): Support this.
-          break;
-        case TF_LBMENUF_GRAYED:
-          info.fMask |= MIIM_STATE;
-          info.fState |= MFS_GRAYED;
-          break;
-        default:
-          info.fMask |= MIIM_STATE;
-          info.fState |= MFS_ENABLED;
-          break;
+      if ((data->flags_ & TF_LBMENUF_GRAYED) != 0) {
+        info.fState |= MFS_GRAYED;
+      } else {
+        info.fState |= MFS_ENABLED;
       }
     }
     ::InsertMenuItem(menu.get(), i, TRUE, &info);
@@ -382,18 +426,22 @@ HRESULT TipLangBarButton::SelectMenuItem(UINT menu_id) {
   bool item_state_changed = false;
   for (size_t i = 0; i < menu_data_size(); ++i) {
     TipLangBarMenuData* data = menu_data(i);
+    if (!IsInputModeItemId(data->item_id_)) {
+      continue;
+    }
+    const int previous_flags = data->flags_;
     if (data->item_id_ == menu_id) {
-      if ((data->flags_ & TF_LBMENUF_RADIOCHECKED) != 0 ||
-          menu_selected_ != static_cast<UINT>(i)) {
-        item_state_changed |= true;
-      }
       data->flags_ |= TF_LBMENUF_RADIOCHECKED;
+      if (previous_flags != data->flags_ ||
+          menu_selected_ != static_cast<UINT>(i)) {
+        item_state_changed = true;
+      }
       menu_selected_ = static_cast<UINT>(i);
     } else {
-      if (data->flags_ != 0) {
-        item_state_changed |= true;
-      }
       data->flags_ &= ~TF_LBMENUF_RADIOCHECKED;
+      if (previous_flags != data->flags_) {
+        item_state_changed = true;
+      }
     }
   }
   if (item_state_changed) {
@@ -402,13 +450,41 @@ HRESULT TipLangBarButton::SelectMenuItem(UINT menu_id) {
   return S_OK;
 }
 
+bool TipLangBarButton::UpdateMenuItem(UINT item_id, int flags) {
+  TipLangBarMenuData* data = menu_data_.FindByItemId(item_id);
+  if (data == nullptr) {
+    return false;
+  }
+  data->flags_ = flags;
+  return true;
+}
+
+bool TipLangBarButton::UpdateMenuItem(UINT item_id, int flags,
+                                      const std::wstring& text) {
+  TipLangBarMenuData* data = menu_data_.FindByItemId(item_id);
+  if (data == nullptr) {
+    return false;
+  }
+  data->flags_ = flags;
+  data->text_ = text;
+  return true;
+}
+
+const TipLangBarMenuData* TipLangBarButton::FindMenuItem(UINT item_id) const {
+  return menu_data_.FindByItemId(item_id);
+}
+
 HRESULT TipLangBarButton::SetEnabled(bool enabled) {
   disabled_ = !enabled;
 
   // For button type element, adopt special behavior to be consistent with
   // MSIME 2012's behavior.
   if (enabled) {
-    const HRESULT result = SelectMenuItem(menu_data(menu_selected_)->item_id_);
+    HRESULT result = S_OK;
+    if (TipLangBarMenuData* selected = menu_data(menu_selected_);
+        selected != nullptr) {
+      result = SelectMenuItem(selected->item_id_);
+    }
     SetDescription(description_for_enabled_);
     TipLangBarButton::OnUpdate(TF_LBI_ICON | TF_LBI_STATUS | TF_LBI_TEXT);
     return result;
