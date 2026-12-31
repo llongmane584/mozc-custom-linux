@@ -49,7 +49,9 @@
 #include "unix/fcitx5/mozc_client_interface.h"
 #include "unix/fcitx5/mozc_client_pool.h"
 #include "unix/fcitx5/mozc_state.h"
+#include "unix/fcitx5/preedit_overlay_client.h"
 #include "unix/fcitx5/preedit_window_menu.h"
+#include "unix/fcitx5/preedit_window_util.h"
 
 namespace fcitx {
 
@@ -180,6 +182,11 @@ class MozcEngine final : public InputMethodEngineV2 {
   void handlePreeditWindowMenuSelect(PreeditWindowMenuItem item,
                                      InputContext* ic);
 
+  bool isPreeditOverlayAvailable() const;
+  void updatePreeditOverlay(InputContext* ic,
+                            const PreeditOverlayState& state);
+  void hidePreeditOverlay(InputContext* ic);
+
  private:
   void ResetClientPool();
   PropertyPropagatePolicy GetSharedStatePolicy();
@@ -192,6 +199,7 @@ class MozcEngine final : public InputMethodEngineV2 {
   SimpleAction toolAction_;
   std::vector<std::unique_ptr<MozcModeSubAction>> modeActions_;
   std::unique_ptr<HandlerTableEntry<EventHandler>> globalConfigReloadHandle_;
+  std::unique_ptr<HandlerTableEntry<EventHandler>> cursorRectChangedHandle_;
 
   SimpleAction configToolAction_, dictionaryToolAction_, addWordAction_,
       aboutAction_;
@@ -204,9 +212,12 @@ class MozcEngine final : public InputMethodEngineV2 {
   mozc::unix_base::PreeditWindowConfig preedit_window_config_;
   mozc::unix_base::PreeditWindowConfigData cached_preedit_window_config_;
   PreeditWindowMenuLabels preedit_window_menu_labels_;
+  std::unique_ptr<PreeditOverlayClient> preedit_overlay_client_;
+  InputContext* last_overlay_ic_ = nullptr;
   bool deactivating_ = false;
 
   FCITX_ADDON_DEPENDENCY_LOADER(clipboard, instance_->addonManager());
+  FCITX_ADDON_DEPENDENCY_LOADER(dbus, instance_->addonManager());
 };
 
 }  // namespace fcitx

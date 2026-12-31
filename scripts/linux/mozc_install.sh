@@ -34,6 +34,8 @@ readonly -a MOZC_IBUS_PROCESS_NAMES=(
   "ibus-engine-mozc"
 )
 
+readonly GNOME_PREEDIT_EXT_UUID="mozc-floating-preedit@mozc-custom-linux"
+
 readonly -a FCITX5_PKG_CONFIG_MODULES=(
   "Fcitx5Core"
   "Fcitx5Config"
@@ -873,7 +875,13 @@ collect_ci_prerequisites() {
   local gh_path=""
   if gh_path="$(rt_which gh)" && [[ -n "$gh_path" ]]; then
     add_check_result "gh" "OK" "$gh_path" "" ""
-    execute --step "doctor" --capture --no-check --readonly -- gh auth status
+    execute --step "doctor" --capture --no-check --readonly -- gh auth status --active
+    if (( CMD_RC != 0 )); then
+      local lower_err="${CMD_STDERR,,}"
+      if [[ "$lower_err" == *"unknown flag"* && "$lower_err" == *"--active"* ]]; then
+        execute --step "doctor" --capture --no-check --readonly -- gh auth status
+      fi
+    fi
     if (( CMD_RC == 0 )); then
       add_check_result "gh auth" "OK" "authenticated" "" ""
     else
@@ -1015,10 +1023,13 @@ terminate_mozc_processes() {
     return 0
   fi
 
+  local -a target_pids=("${RUNNING_MOZC_PIDS[@]}")
+  local -a target_proc_names=("${RUNNING_MOZC_NAMES[@]}")
+
   local i=0
-  for (( i = 0; i < ${#RUNNING_MOZC_PIDS[@]}; i++ )); do
-    local pid="${RUNNING_MOZC_PIDS[$i]}"
-    local name="${RUNNING_MOZC_NAMES[$i]}"
+  for (( i = 0; i < ${#target_pids[@]}; i++ )); do
+    local pid="${target_pids[$i]}"
+    local name="${target_proc_names[$i]}"
     log_out "[stop] Sending SIGTERM to ${name} (pid=${pid})"
     local kill_err=""
     if ! kill_err="$(rt_kill_pid "$pid" TERM 2>&1)"; then
@@ -1043,18 +1054,26 @@ terminate_mozc_processes() {
 
   while true; do
     list_running_mozc_processes "$uid" "$include_ibus" || return $?
-    if (( ${#RUNNING_MOZC_PIDS[@]} == 0 )); then
-      log_out "[ok] All Mozc processes terminated."
+    local -a remaining_desc=()
+    for (( i = 0; i < ${#target_pids[@]}; i++ )); do
+      local orig_pid="${target_pids[$i]}"
+      if (( ${#RUNNING_MOZC_PIDS[@]} > 0 )) && array_contains "$orig_pid" "${RUNNING_MOZC_PIDS[@]}"; then
+        remaining_desc+=("${target_proc_names[$i]}(pid=${orig_pid})")
+      fi
+    done
+
+    if (( ${#remaining_desc[@]} == 0 )); then
+      if (( ${#RUNNING_MOZC_PIDS[@]} == 0 )); then
+        log_out "[ok] All Mozc processes terminated."
+      else
+        log_out "[ok] Previous Mozc processes terminated (Fcitx5/IBus spawned a fresh Mozc process automatically)."
+      fi
       return 0
     fi
     now_ms="$(to_millis "$(rt_now)")"
     if (( now_ms >= deadline_ms )); then
-      local -a desc=()
-      for (( i = 0; i < ${#RUNNING_MOZC_PIDS[@]}; i++ )); do
-        desc+=("${RUNNING_MOZC_NAMES[$i]}(pid=${RUNNING_MOZC_PIDS[$i]})")
-      done
       fail_step "stop-processes" \
-        "Timed out waiting for Mozc processes to exit: $(join_by ', ' "${desc[@]}")" \
+        "Timed out waiting for Mozc processes to exit: $(join_by ', ' "${remaining_desc[@]}")" \
         "" \
         "Close Mozc dialogs or switch input method away from Mozc, then retry."
       return $?
@@ -1099,6 +1118,100 @@ restart_fcitx5_if_needed() {
     return 0
   fi
   log_out "[ok] Restarted Fcitx5 (fcitx5 -r -d)."
+  return 0
+}
+
+is_gnome_desktop_env() {
+  local desktop=""
+  desktop="$(rt_env_var XDG_CURRENT_DESKTOP)"
+  local lower="${desktop,,}"
+  [[ "$lower" == *"gnome"* ]]
+}
+
+gnome_preedit_ext_src_dir() {
+  printf '%s/src/unix/fcitx5/gnome_extension/%s\n' "$REPO_ROOT" "$GNOME_PREEDIT_EXT_UUID"
+}
+
+gnome_preedit_ext_dest_dir() {
+  printf '%s/.local/share/gnome-shell/extensions/%s\n' "$HOME_DIR" "$GNOME_PREEDIT_EXT_UUID"
+}
+
+install_gnome_preedit_extension_if_applicable() {
+  local has_fcitx5="$1"
+  if (( ! has_fcitx5 )); then
+    return 0
+  fi
+
+  local src_dir=""
+  src_dir="$(gnome_preedit_ext_src_dir)"
+  if [[ ! -f "${src_dir}/metadata.json" || ! -f "${src_dir}/extension.js" ]]; then
+    return 0
+  fi
+
+  local dest_dir=""
+  dest_dir="$(gnome_preedit_ext_dest_dir)"
+  if ! is_gnome_desktop_env && [[ ! -d "${HOME_DIR}/.local/share/gnome-shell/extensions" ]]; then
+    return 0
+  fi
+
+  if (( DRY_RUN )); then
+    log_out "[dry-run] Install GNOME Shell extension (${GNOME_PREEDIT_EXT_UUID}) -> ${dest_dir}"
+    return 0
+  fi
+
+  mkdir -p "$dest_dir" || {
+    log_out "[warn] Failed to create GNOME Shell extension directory: ${dest_dir}"
+    return 0
+  }
+
+  local f=""
+  for f in metadata.json extension.js stylesheet.css; do
+    if [[ -f "${src_dir}/${f}" ]]; then
+      install -m 0644 "${src_dir}/${f}" "${dest_dir}/${f}" || {
+        log_out "[warn] Failed to install GNOME Shell extension file: ${dest_dir}/${f}"
+        return 0
+      }
+    fi
+  done
+  log_out "[ok] Installed GNOME Shell floating preedit extension: ${dest_dir}"
+
+  local disp="" wayland_disp=""
+  disp="$(rt_env_var DISPLAY)"
+  wayland_disp="$(rt_env_var WAYLAND_DISPLAY)"
+  if [[ -n "$disp" || -n "$wayland_disp" ]] && rt_which gnome-extensions >/dev/null 2>&1; then
+    execute --step "gnome-ext-enable" --capture --no-check --readonly -- \
+      gnome-extensions enable "$GNOME_PREEDIT_EXT_UUID"
+    if (( CMD_RC == 0 )); then
+      log_out "[ok] Enabled GNOME Shell extension: ${GNOME_PREEDIT_EXT_UUID}"
+    else
+      log_out "[info] GNOME Shell has not loaded ${GNOME_PREEDIT_EXT_UUID} yet. Log out and back in once, then run \`gnome-extensions enable ${GNOME_PREEDIT_EXT_UUID}\` to activate the dedicated floating preedit overlay."
+    fi
+  fi
+  return 0
+}
+
+uninstall_gnome_preedit_extension_if_present() {
+  local dest_dir=""
+  dest_dir="$(gnome_preedit_ext_dest_dir)"
+  if [[ ! -e "$dest_dir" && ! -L "$dest_dir" ]]; then
+    return 0
+  fi
+
+  if (( DRY_RUN )); then
+    log_out "[dry-run] Remove GNOME Shell extension: ${dest_dir}"
+    return 0
+  fi
+
+  local disp="" wayland_disp=""
+  disp="$(rt_env_var DISPLAY)"
+  wayland_disp="$(rt_env_var WAYLAND_DISPLAY)"
+  if [[ -n "$disp" || -n "$wayland_disp" ]] && rt_which gnome-extensions >/dev/null 2>&1; then
+    execute --step "gnome-ext-disable" --capture --no-check --readonly -- \
+      gnome-extensions disable "$GNOME_PREEDIT_EXT_UUID"
+  fi
+
+  rm -rf -- "$dest_dir"
+  log_out "[ok] Removed GNOME Shell floating preedit extension: ${dest_dir}"
   return 0
 }
 
@@ -1640,7 +1753,7 @@ acquire_from_ci() {
   resolve_default_ci_artifacts "$target"
 
   if (( DRY_RUN )); then
-    execute --step "ci-prerequisites" -- gh auth status
+    execute --step "ci-prerequisites" -- gh auth status --active
     local resolved_run_id="${run_id:-<run_id>}"
     if [[ -z "$run_id" ]]; then
       local resolved_branch="$branch"
@@ -2582,6 +2695,26 @@ verify_installation() {
     else
       log_out "[warn] fcitx5-remote not found; skipping live Fcitx5 IM check"
     fi
+
+    if is_gnome_desktop_env; then
+      local ext_dir=""
+      ext_dir="$(gnome_preedit_ext_dest_dir)"
+      if [[ -f "${ext_dir}/extension.js" ]]; then
+        if rt_which gnome-extensions >/dev/null 2>&1; then
+          execute --step "verify-gnome-ext" --capture --no-check --readonly -- \
+            gnome-extensions info "$GNOME_PREEDIT_EXT_UUID"
+          if (( CMD_RC == 0 )) && [[ "$CMD_STDOUT" == *"ENABLED"* || "$CMD_STDOUT" == *"ACTIVE"* ]]; then
+            log_out "[ok] GNOME Shell floating preedit extension active: ${GNOME_PREEDIT_EXT_UUID}"
+          else
+            log_out "[info] GNOME Shell floating preedit extension installed at ${ext_dir} (not yet active; log out/in and run \`gnome-extensions enable ${GNOME_PREEDIT_EXT_UUID}\`)"
+          fi
+        else
+          log_out "[ok] GNOME Shell floating preedit extension installed: ${ext_dir}"
+        fi
+      else
+        log_out "[info] GNOME Shell floating preedit extension not installed (${ext_dir})"
+      fi
+    fi
   fi
 
   # 5. Process status (informational)
@@ -2696,15 +2829,18 @@ cmd_uninstall() {
   DRY_RUN="$OPT_DRY_RUN"
   YES="$OPT_YES"
 
+  restore_or_remove_custom_install || return $?
+
   if (( ! OPT_NO_RESTART )); then
-    terminate_mozc_processes 1 || return $?
+    if (( DRY_RUN || UNINSTALL_MODIFIED_SYSTEM )); then
+      terminate_mozc_processes 1 || return $?
+    fi
   else
     log_out "[skip] Skipping Mozc process termination (--no-restart)."
   fi
 
-  restore_or_remove_custom_install || return $?
-
   if (( UNINSTALL_MODIFIED_SYSTEM && UNINSTALL_TOUCHED_FCITX5 )); then
+    uninstall_gnome_preedit_extension_if_present
     restart_fcitx5_if_needed 1
   fi
 
@@ -2786,6 +2922,8 @@ do_install_body() {
     fi
   fi
 
+  deploy_staged_files || return $?
+
   local include_ibus=0
   if [[ "$OPT_TARGET" == "ibus" || "$OPT_TARGET" == "package" ]] || \
      staged_has_dest "/usr/lib/ibus-mozc/ibus-engine-mozc"; then
@@ -2798,12 +2936,11 @@ do_install_body() {
     log_out "[skip] Skipping Mozc process termination (--no-restart)."
   fi
 
-  deploy_staged_files || return $?
-
   local has_fcitx5=0
   if staged_includes_fcitx5; then
     has_fcitx5=1
   fi
+  install_gnome_preedit_extension_if_applicable "$has_fcitx5"
   restart_fcitx5_if_needed "$has_fcitx5"
 
   verify_installation "${RESOLVED_VERIFY_TARGET:-$OPT_TARGET}" 1 || return $?

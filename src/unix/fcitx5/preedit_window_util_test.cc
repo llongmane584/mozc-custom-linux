@@ -383,18 +383,21 @@ TEST(PreeditWindowUtilTest, BuildInputPanelPreeditPlanRouting) {
   const Text client_text = BuildClientPreeditText(preedit, /*position=*/2);
   const Text floating_text = BuildFloatingPreeditText(preedit);
 
-  // 1. Target app (use_floating_preedit = true) with preedit & aux.
+  // 1. Target app (use_floating_preedit = true) with preedit & aux:
+  //    preserves inline clientPreedit (auxiliary overlay mode) while showing
+  //    the floating panel preedit and aux_down.
   {
     InputPanelPreeditInput input;
     input.use_floating_preedit = true;
     input.client_supports_preedit = true;
-    input.cursor_at_beginning = true;  // Must not alter floating cursor.
+    input.cursor_at_beginning = true;  // Applies to client_preedit, not panel.
     input.client_preedit = client_text;
     input.floating_preedit = floating_text;
     input.aux_text = "1/9";
 
     const InputPanelPreeditPlan plan = BuildInputPanelPreeditPlan(input);
-    EXPECT_TRUE(plan.client_preedit.empty());
+    EXPECT_EQ(plan.client_preedit.toString(), "あいう");
+    EXPECT_EQ(plan.client_preedit.cursor(), 0);
     EXPECT_EQ(plan.panel_preedit.toString(), "あいう");
     EXPECT_EQ(plan.panel_preedit.cursor(), 6);
     EXPECT_TRUE(plan.aux_up.empty());
@@ -410,10 +413,29 @@ TEST(PreeditWindowUtilTest, BuildInputPanelPreeditPlanRouting) {
     input.floating_preedit = floating_text;
 
     const InputPanelPreeditPlan plan = BuildInputPanelPreeditPlan(input);
-    EXPECT_TRUE(plan.client_preedit.empty());
+    EXPECT_EQ(plan.client_preedit.toString(), "あいう");
+    EXPECT_EQ(plan.client_preedit.cursor(), 6);
     EXPECT_EQ(plan.panel_preedit.toString(), "あいう");
     EXPECT_TRUE(plan.aux_up.empty());
     EXPECT_TRUE(plan.aux_down.empty());
+  }
+
+  // 2b. Target app (use_floating_preedit = true) when client does NOT support
+  //     inline preedit: client_preedit stays empty while panel_preedit shows.
+  {
+    InputPanelPreeditInput input;
+    input.use_floating_preedit = true;
+    input.client_supports_preedit = false;
+    input.client_preedit = client_text;
+    input.floating_preedit = floating_text;
+    input.aux_text = "1/9";
+
+    const InputPanelPreeditPlan plan = BuildInputPanelPreeditPlan(input);
+    EXPECT_TRUE(plan.client_preedit.empty());
+    EXPECT_EQ(plan.panel_preedit.toString(), "あいう");
+    EXPECT_EQ(plan.panel_preedit.cursor(), 6);
+    EXPECT_TRUE(plan.aux_up.empty());
+    EXPECT_EQ(plan.aux_down.toString(), "[1/9]");
   }
 
   // 3. Commit / cancel / clear (empty preedit), both floating and non-floating.
@@ -483,7 +505,7 @@ TEST(PreeditWindowUtilTest, BuildInputPanelPreeditPlanRouting) {
   }
 
   // 6. Live mode toggle mid-composition (true -> false -> true): all 4 slots
-  //    remain consistent on every switch.
+  //    remain consistent on every switch, preserving inline clientPreedit.
   {
     InputPanelPreeditInput input;
     input.client_supports_preedit = true;
@@ -493,7 +515,7 @@ TEST(PreeditWindowUtilTest, BuildInputPanelPreeditPlanRouting) {
 
     input.use_floating_preedit = true;
     const InputPanelPreeditPlan plan1 = BuildInputPanelPreeditPlan(input);
-    EXPECT_TRUE(plan1.client_preedit.empty());
+    EXPECT_EQ(plan1.client_preedit.toString(), "あいう");
     EXPECT_EQ(plan1.panel_preedit.toString(), "あいう");
     EXPECT_TRUE(plan1.aux_up.empty());
     EXPECT_EQ(plan1.aux_down.toString(), "[2/5]");
@@ -507,10 +529,107 @@ TEST(PreeditWindowUtilTest, BuildInputPanelPreeditPlanRouting) {
 
     input.use_floating_preedit = true;
     const InputPanelPreeditPlan plan3 = BuildInputPanelPreeditPlan(input);
-    EXPECT_TRUE(plan3.client_preedit.empty());
+    EXPECT_EQ(plan3.client_preedit.toString(), "あいう");
     EXPECT_EQ(plan3.panel_preedit.toString(), "あいう");
     EXPECT_TRUE(plan3.aux_up.empty());
     EXPECT_EQ(plan3.aux_down.toString(), "[2/5]");
+  }
+
+  // 7. Target app with dedicated GNOME Shell overlay active:
+  //    preserves inline client_preedit, suppresses duplicate panel_preedit,
+  //    aux, and panel candidates so Kimpanel does not overlap inline text.
+  {
+    InputPanelPreeditInput input;
+    input.use_floating_preedit = true;
+    input.overlay_active = true;
+    input.client_supports_preedit = true;
+    input.cursor_at_beginning = false;
+    input.client_preedit = client_text;
+    input.floating_preedit = floating_text;
+    input.aux_text = "1/9";
+
+    const InputPanelPreeditPlan plan = BuildInputPanelPreeditPlan(input);
+    EXPECT_EQ(plan.client_preedit.toString(), "あいう");
+    EXPECT_EQ(plan.client_preedit.cursor(), 6);
+    EXPECT_TRUE(plan.panel_preedit.empty());
+    EXPECT_TRUE(plan.aux_up.empty());
+    EXPECT_TRUE(plan.aux_down.empty());
+    EXPECT_TRUE(plan.suppress_panel_candidates);
+  }
+}
+
+TEST(PreeditWindowUtilTest, BuildPreeditOverlayStateConversionAndPreConversion) {
+  // Conversion mode: segments preserve exact annotations, cursor_char == -1,
+  // candidates and aux_text preserved cleanly.
+  {
+    mozc::commands::Preedit preedit;
+    preedit.set_cursor(2);
+    AddSegment(&preedit, "祇園", mozc::commands::Preedit_Segment::HIGHLIGHT);
+    AddSegment(&preedit, "", mozc::commands::Preedit_Segment::UNDERLINE);
+    AddSegment(&preedit, "\xFF\xFE",
+               mozc::commands::Preedit_Segment::UNDERLINE);
+    AddSegment(&preedit, "精舎の", mozc::commands::Preedit_Segment::UNDERLINE);
+    AddSegment(&preedit, "鐘の", mozc::commands::Preedit_Segment::UNDERLINE);
+    AddSegment(&preedit, "声", mozc::commands::Preedit_Segment::NONE);
+
+    std::vector<PreeditOverlayCandidate> candidates = {
+        {10, "1. ", "祇園", "[地名]"},
+        {11, "2. ", "義音", ""},
+    };
+    const PreeditOverlayState state = BuildPreeditOverlayState(
+        preedit, 100, 200, 12, 24, /*relative=*/true, /*scale=*/1.25,
+        candidates, /*focused_candidate_index=*/0, "1/9");
+    ASSERT_EQ(state.segments.size(), 4);
+    EXPECT_EQ(state.segments[0].text, "祇園");
+    EXPECT_EQ(state.segments[0].annotation, kPreeditOverlayAnnotationHighlight);
+    EXPECT_EQ(state.segments[1].text, "精舎の");
+    EXPECT_EQ(state.segments[1].annotation, kPreeditOverlayAnnotationUnderline);
+    EXPECT_EQ(state.segments[2].text, "鐘の");
+    EXPECT_EQ(state.segments[2].annotation, kPreeditOverlayAnnotationUnderline);
+    EXPECT_EQ(state.segments[3].text, "声");
+    EXPECT_EQ(state.segments[3].annotation, kPreeditOverlayAnnotationNone);
+    EXPECT_EQ(state.cursor_char, -1);
+    ASSERT_EQ(state.candidates.size(), 2);
+    EXPECT_EQ(state.candidates[0].id, 10);
+    EXPECT_EQ(state.candidates[0].label, "1. ");
+    EXPECT_EQ(state.candidates[0].value, "祇園");
+    EXPECT_EQ(state.candidates[0].comment, "[地名]");
+    EXPECT_EQ(state.focused_candidate_index, 0);
+    EXPECT_EQ(state.aux_text, "[1/9]");
+    EXPECT_EQ(state.rect_x, 100);
+    EXPECT_EQ(state.rect_y, 200);
+    EXPECT_EQ(state.rect_w, 12);
+    EXPECT_EQ(state.rect_h, 24);
+    EXPECT_TRUE(state.relative);
+    EXPECT_DOUBLE_EQ(state.scale, 1.25);
+  }
+
+  // Pre-conversion mode: cursor_char clamped to UTF-8 char length, non-positive
+  // scale sanitized to 1.0, out-of-range focused index sanitized to -1.
+  {
+    mozc::commands::Preedit preedit;
+    preedit.set_cursor(99);
+    AddSegment(&preedit, "あいう", mozc::commands::Preedit_Segment::UNDERLINE);
+    const PreeditOverlayState state = BuildPreeditOverlayState(
+        preedit, 10, 20, 0, 0, /*relative=*/false, /*scale=*/0.0, {},
+        /*focused_candidate_index=*/5, "");
+    ASSERT_EQ(state.segments.size(), 1);
+    EXPECT_EQ(state.segments[0].text, "あいう");
+    EXPECT_EQ(state.segments[0].annotation, kPreeditOverlayAnnotationUnderline);
+    EXPECT_EQ(state.cursor_char, 3);
+    EXPECT_DOUBLE_EQ(state.scale, 1.0);
+    EXPECT_TRUE(state.candidates.empty());
+    EXPECT_EQ(state.focused_candidate_index, -1);
+    EXPECT_TRUE(state.aux_text.empty());
+  }
+
+  // Empty preedit produces empty segments and cursor_char == -1.
+  {
+    mozc::commands::Preedit preedit;
+    const PreeditOverlayState state =
+        BuildPreeditOverlayState(preedit, 0, 0, 0, 0, false, 1.0);
+    EXPECT_TRUE(state.segments.empty());
+    EXPECT_EQ(state.cursor_char, -1);
   }
 }
 

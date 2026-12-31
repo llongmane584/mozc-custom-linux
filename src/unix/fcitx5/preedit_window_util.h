@@ -34,6 +34,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "absl/strings/string_view.h"
 #include "protocol/commands.pb.h"
@@ -76,10 +77,56 @@ Text BuildClientPreeditText(const mozc::commands::Preedit& preedit,
 // Builds a Text for floating InputPanel::setPreedit rendering.
 Text BuildFloatingPreeditText(const mozc::commands::Preedit& preedit);
 
+// Wire annotation constants shared with the GNOME Shell PreeditOverlay D-Bus
+// service (org.mozc.CustomLinux.PreeditOverlay).
+inline constexpr int32_t kPreeditOverlayAnnotationNone = 0;
+inline constexpr int32_t kPreeditOverlayAnnotationUnderline = 1;
+inline constexpr int32_t kPreeditOverlayAnnotationHighlight = 2;
+
+struct PreeditOverlaySegment {
+  std::string text;
+  int32_t annotation = kPreeditOverlayAnnotationNone;
+};
+
+struct PreeditOverlayCandidate {
+  int32_t id = -1;
+  std::string label;
+  std::string value;
+  std::string comment;
+};
+
+struct PreeditOverlayState {
+  std::vector<PreeditOverlaySegment> segments;
+  // UTF-8 character index for the pre-conversion caret, or -1 during
+  // conversion (when any segment is highlighted).
+  int32_t cursor_char = -1;
+  std::vector<PreeditOverlayCandidate> candidates;
+  int32_t focused_candidate_index = -1;
+  std::string aux_text;
+  int32_t rect_x = 0;
+  int32_t rect_y = 0;
+  int32_t rect_w = 0;
+  int32_t rect_h = 0;
+  bool relative = false;
+  double scale = 1.0;
+};
+
+// Builds structured overlay state for the dedicated floating preedit overlay
+// (e.g. GNOME Shell extension via D-Bus).
+PreeditOverlayState BuildPreeditOverlayState(
+    const mozc::commands::Preedit& preedit, int32_t rect_x, int32_t rect_y,
+    int32_t rect_w, int32_t rect_h, bool relative, double scale,
+    std::vector<PreeditOverlayCandidate> candidates = {},
+    int32_t focused_candidate_index = -1, absl::string_view aux_text = {});
+
 // Input parameters for computing InputPanel text slot assignments in
 // MozcState::DrawAll().
 struct InputPanelPreeditInput {
   bool use_floating_preedit = false;
+  // True when an external dedicated overlay (such as the GNOME Shell preedit
+  // extension) is rendering the floating card, so panel_preedit should remain
+  // empty to avoid duplicate plain-text Kimpanel output.
+  bool overlay_active = false;
   bool client_supports_preedit = true;
   bool cursor_at_beginning = false;
   Text client_preedit;
@@ -93,6 +140,9 @@ struct InputPanelPreeditPlan {
   Text panel_preedit;
   Text aux_up;
   Text aux_down;
+  // True when the external overlay renders candidates itself, so the Fcitx5
+  // InputPanel candidateList should be suppressed to prevent Kimpanel overlap.
+  bool suppress_panel_candidates = false;
 };
 
 // Computes the 4-slot InputPanel routing plan as a pure function.
