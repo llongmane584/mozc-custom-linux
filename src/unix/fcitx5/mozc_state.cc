@@ -57,6 +57,7 @@
 #include "unix/fcitx5/i18nwrapper.h"
 #include "unix/fcitx5/mozc_engine.h"
 #include "unix/fcitx5/mozc_response_parser.h"
+#include "unix/fcitx5/preedit_window_util.h"
 #include "unix/fcitx5/surrounding_text_util.h"
 
 namespace fcitx {
@@ -357,7 +358,7 @@ bool MozcState::ParseResponse(const mozc::commands::Output& raw_response) {
   OpenUrl();
   DrawAll();
   if (oldMode != composition_mode_ && aux_.empty() && preedit_.empty() &&
-      !ic_->inputPanel().candidateList()) {
+      floating_preedit_.empty() && !ic_->inputPanel().candidateList()) {
     engine_->instance()->showInputMethodInformation(ic_);
   }
   return consumed;
@@ -367,8 +368,9 @@ void MozcState::SetResultString(const std::string& result_string) {
   ic_->commitString(result_string);
 }
 
-void MozcState::SetPreeditInfo(Text preedit_info) {
+void MozcState::SetPreeditInfo(Text preedit_info, Text floating_preedit_info) {
   preedit_ = std::move(preedit_info);
+  floating_preedit_ = std::move(floating_preedit_info);
 }
 
 void MozcState::SetAuxString(const std::string& str) { aux_ = str; }
@@ -387,45 +389,42 @@ void MozcState::SendCompositionMode(mozc::commands::CompositionMode mode) {
   std::string error;
   mozc::commands::Output raw_response;
   if (TrySendCompositionMode(mode, &raw_response, &error)) {
-    engine_->parser()->ParseResponse(raw_response, ic_);
+    if (mode == mozc::commands::DIRECT || raw_response.consumed()) {
+      ParseResponse(raw_response);
+    } else {
+      engine_->parser()->ParseResponse(raw_response, ic_);
+    }
   }
 }
 
 void MozcState::SetUrl(const std::string& url) { url_ = url; }
 
 void MozcState::ClearAll() {
-  SetPreeditInfo(Text());
+  SetPreeditInfo(Text(), Text());
   SetAuxString("");
   ic_->inputPanel().reset();
   url_.clear();
 }
 
 void MozcState::DrawAll() {
-  std::string aux;
-  if (!aux_.empty()) {
-    aux += "[";
-    aux += aux_;
-    aux += "]";
+  InputPanelPreeditInput input;
+  input.client_supports_preedit =
+      ic_->capabilityFlags().test(CapabilityFlag::Preedit);
+  input.cursor_at_beginning =
+      *engine_->config().preeditCursorPositionAtBeginning;
+  input.client_preedit = preedit_;
+  input.floating_preedit = floating_preedit_;
+  input.aux_text = aux_;
+  if (HasNonEmptyPreeditText(floating_preedit_)) {
+    input.use_floating_preedit =
+        ShouldUseFloatingPreedit(ic_, *engine_->preeditWindowConfig());
   }
-  if (ic_->capabilityFlags().test(CapabilityFlag::Preedit)) {
-    Text preedit = preedit_;
-    if (*engine_->config().preeditCursorPositionAtBeginning) {
-      preedit.setCursor(0);
-    }
-    ic_->inputPanel().setClientPreedit(preedit);
-    if (!aux_.empty()) {
-      ic_->inputPanel().setAuxUp(Text(aux));
-    }
-  } else {
-    Text preedit = preedit_;
-    if (!preedit.empty()) {
-      preedit.append(" ");
-      preedit.append(aux);
-      ic_->inputPanel().setPreedit(preedit);
-    } else if (!aux_.empty()) {
-      ic_->inputPanel().setAuxUp(Text(aux));
-    }
-  }
+
+  const InputPanelPreeditPlan plan = BuildInputPanelPreeditPlan(input);
+  ic_->inputPanel().setClientPreedit(plan.client_preedit);
+  ic_->inputPanel().setPreedit(plan.panel_preedit);
+  ic_->inputPanel().setAuxUp(plan.aux_up);
+  ic_->inputPanel().setAuxDown(plan.aux_down);
   ic_->updatePreedit();
   ic_->updateUserInterface(UserInterfaceComponent::InputPanel);
 }

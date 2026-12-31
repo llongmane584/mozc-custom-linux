@@ -73,9 +73,9 @@ class MozcState : public InputContextProperty {
   // Displays a 'result' (aka 'commit string') on FCITX UI.
   void SetResultString(const std::string& result_string);
   // Displays a 'preedit' string on FCITX UI. This function takes ownership
-  // of preedit_info. If the parameter is NULL, hides the string currently
+  // of preedit_info. If the parameter is empty, hides the string currently
   // displayed.
-  void SetPreeditInfo(Text preedit_info);
+  void SetPreeditInfo(Text preedit_info, Text floating_preedit_info = Text());
   // Displays an auxiliary message (e.g., an error message, a title of
   // candidate window). If the string is empty (""), hides the message
   // currently being displayed.
@@ -155,6 +155,7 @@ class MozcState : public InputContextProperty {
 
   bool displayUsage_ = false;
   Text preedit_;
+  Text floating_preedit_;
   std::string aux_;  // error tooltip, or candidate window title.
   std::string url_;  // URL to be opened by a browser.
   std::string description_;

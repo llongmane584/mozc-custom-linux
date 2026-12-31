@@ -1,8 +1,10 @@
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
 load(
     "//:build_defs.bzl",
+    "MOZC_TAGS",
     "mozc_cc_binary",
     "mozc_cc_library",
+    "mozc_cc_test",
 )
 
 package(default_visibility = ["//:__subpackages__"])
@@ -148,6 +150,7 @@ mozc_cc_library(
         ":fcitx_key_util",
         ":i18nwrapper",
         ":mozc_client_pool",
+        ":preedit_window_util",
         ":surrounding_text_util",
         "//base:init_mozc",
         "//base:port",
@@ -157,6 +160,7 @@ mozc_cc_library(
         "//base:vlog",
         "//protocol:candidate_window_cc_proto",
         "//protocol:commands_cc_proto",
+        "//unix/base:preedit_window_config",
         "@com_google_absl//absl/log",
         "@com_google_absl//absl/log:check",
         "@fcitx5",
@@ -193,6 +197,42 @@ mozc_cc_library(
         "//protocol:config_cc_proto",
         "@com_google_absl//absl/log",
         "@com_google_absl//absl/log:check",
+        "@fcitx5",
+    ],
+)
+
+mozc_cc_library(
+    name = "preedit_window_util",
+    srcs = [
+        "preedit_window_util.cc",
+    ],
+    hdrs = [
+        "preedit_window_util.h",
+    ],
+    tags = MOZC_TAGS.LINUX_ONLY,
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "//protocol:commands_cc_proto",
+        "//unix/base:preedit_window_config",
+        "@com_google_absl//absl/strings",
+        "@fcitx5",
+    ],
+)
+
+mozc_cc_test(
+    name = "preedit_window_util_test",
+    size = "small",
+    srcs = [
+        "preedit_window_util_test.cc",
+    ],
+    tags = MOZC_TAGS.LINUX_ONLY,
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        ":preedit_window_util",
+        "//protocol:commands_cc_proto",
+        "//testing:gunit_main",
+        "//unix/base:preedit_window_config",
+        "@com_google_absl//absl/strings",
         "@fcitx5",
     ],
 )
