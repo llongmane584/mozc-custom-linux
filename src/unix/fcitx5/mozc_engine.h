@@ -49,6 +49,7 @@
 #include "unix/fcitx5/mozc_client_interface.h"
 #include "unix/fcitx5/mozc_client_pool.h"
 #include "unix/fcitx5/mozc_state.h"
+#include "unix/fcitx5/preedit_window_menu.h"
 
 namespace fcitx {
 
@@ -118,6 +119,20 @@ class MozcModeSubAction : public SimpleAction {
   mozc::commands::CompositionMode mode_;
 };
 
+class MozcPreeditWindowSubAction : public SimpleAction {
+ public:
+  MozcPreeditWindowSubAction(MozcEngine* engine, PreeditWindowMenuItem item);
+  PreeditWindowMenuItem item() const { return item_; }
+  std::string shortText(fcitx::InputContext* ic) const override;
+  std::string longText(fcitx::InputContext* ic) const override;
+  bool isChecked(fcitx::InputContext* ic) const override;
+  void activate(fcitx::InputContext* ic) override;
+
+ private:
+  MozcEngine* engine_;
+  PreeditWindowMenuItem item_;
+};
+
 class MozcEngine final : public InputMethodEngineV2 {
  public:
   MozcEngine(Instance* instance);
@@ -160,6 +175,11 @@ class MozcEngine final : public InputMethodEngineV2 {
     return &preedit_window_config_;
   }
 
+  PreeditWindowMenuState preeditWindowMenuState(InputContext* ic) const;
+  void refreshPreeditWindowMenu(InputContext* ic);
+  void handlePreeditWindowMenuSelect(PreeditWindowMenuItem item,
+                                     InputContext* ic);
+
  private:
   void ResetClientPool();
   PropertyPropagatePolicy GetSharedStatePolicy();
@@ -176,9 +196,14 @@ class MozcEngine final : public InputMethodEngineV2 {
   SimpleAction configToolAction_, dictionaryToolAction_, addWordAction_,
       aboutAction_;
   SimpleAction separatorAction_;
+  SimpleAction preeditWindowSeparatorAction_;
+  std::vector<std::unique_ptr<MozcPreeditWindowSubAction>>
+      preeditWindowActions_;
   Menu toolMenu_;
   MozcEngineConfig config_;
   mozc::unix_base::PreeditWindowConfig preedit_window_config_;
+  mozc::unix_base::PreeditWindowConfigData cached_preedit_window_config_;
+  PreeditWindowMenuLabels preedit_window_menu_labels_;
   bool deactivating_ = false;
 
   FCITX_ADDON_DEPENDENCY_LOADER(clipboard, instance_->addonManager());

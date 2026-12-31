@@ -20,6 +20,10 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
+#: preedit_window_menu.cc:131
+msgid " (Auto Mode Only)"
+msgstr "（自動モード時のみ）"
+
 #: mozc_engine.h:94 mozc_engine.cc:198
 msgid "About Mozc"
 msgstr "Mozc について"
@@ -35,6 +39,22 @@ msgstr "すべて"
 #: mozc_engine.h:55
 msgid "Always"
 msgstr "常に"
+
+#: preedit_window_menu.cc:128
+msgid "Always Show"
+msgstr "常に表示"
+
+#: preedit_window_menu.cc:127
+msgid "Auto (Terminals & IDEs)"
+msgstr "自動（ターミナル・IDE）"
+
+#: preedit_window_menu.cc:132
+msgid "Auto Mode Target (Unknown)"
+msgstr "自動モードの対象（アプリ未検出）"
+
+#: preedit_window_menu.cc:130
+msgid "Auto Mode Target: "
+msgstr "自動モードの対象: "
 
 #: mozc_engine.h:88 mozc_engine.cc:175
 msgid "Configuration Tool"
@@ -55,6 +75,10 @@ msgstr "用例の表示 (候補が縦並びのとき)"
 #: mozc_engine.h:83
 msgid "Fix embedded preedit cursor at the beginning of the preedit"
 msgstr "プリエディットカーソルをプリエディットの先頭に固定する"
+
+#: preedit_window_menu.cc:126
+msgid "Floating Preedit Window"
+msgstr "フローティング変換表示"
 
 #: mozc_engine.h:52
 msgid "Follow Global Configuration"
@@ -111,6 +135,10 @@ msgstr "Fcitx 5 用の Mozc"
 #: mozc_engine.h:53
 msgid "No"
 msgstr "しない"
+
+#: preedit_window_menu.cc:129
+msgid "Off"
+msgstr "オフ"
 
 #: mozc_engine.h:55
 msgid "On Focus"
