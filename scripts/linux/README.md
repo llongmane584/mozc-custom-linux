@@ -22,7 +22,7 @@ OS・アーキテクチャ・デスクトップセッション・Fcitx5 ラン�
 
 #### 1. ローカルビルドしてインストール（既定）
 
-Bazel 実行時は `ANDROID_HOME` / `ANDROID_SDK_ROOT` / `ANDROID_NDK_HOME` を環境変数と `--repo_env` の双方で自動クリアします。既定ターゲットは `--target fcitx5`（`mozc_server`, `mozc_tool`, `fcitx5-mozc.so`, `addon/mozc.conf`, `inputmethod/mozc.conf`）です。
+Bazel 実行時は `ANDROID_HOME` / `ANDROID_SDK_ROOT` / `ANDROID_NDK_HOME` を環境変数と `--repo_env` の双方で自動クリアします。既定ターゲットは `--target fcitx5`（`mozc_server`, `mozc_tool`, `fcitx5-mozc.so`, `addon/mozc.conf`, `inputmethod/mozc.conf`、および GNOME 環境ではフローティング変換表示用の GNOME Shell 拡張 `mozc-floating-preedit@mozc-custom-linux`）です。
 
 ```bash
 # Fcitx5 向けターゲットをローカルビルドしてインストール（既定）
@@ -126,7 +126,7 @@ gh workflow run linux.yaml --ref <BRANCH>
 
 ## 注意事項
 
-- **Fcitx5 プラグインの再読み込み（`fcitx5 -r -d`）**: `fcitx5-remote -r` は設定リロードのみで `.so` を再読み込みしません。本スクリプトは GUI セッション（`DISPLAY` または `WAYLAND_DISPLAY` が設定されている環境）で `fcitx5 -r -d` を自動実行しますが、Wayland / X11 環境やセッション状態によっては反映に一度ログアウト・再ログインが必要になる場合があります。
+- **Fcitx5 プラグイン・GNOME Shell 拡張の再読み込み**: `fcitx5-remote -r` は設定リロードのみで `.so` を再読み込みしません。本スクリプトは GUI セッション（`DISPLAY` または `WAYLAND_DISPLAY` が設定されている環境）で `fcitx5 -r -d` を自動実行しますが、Wayland 環境で GNOME Shell 拡張（`mozc-floating-preedit@mozc-custom-linux`）を初回導入・更新した場合やセッション状態によっては、反映に一度ログアウト・再ログインが必要になる場合があります。
 - **ヘッドレス / SSH 環境での実行**: GUI セッションや D-Bus に接続できない環境では、`install` 時の Fcitx5 再起動や `verify` 時の `fcitx5-remote` ライブ確認は自動でスキップ／警告表示になります。デスクトップセッションに戻ってから `fcitx5 -r -d` を実行してください。
 - **Ubuntu の `apt upgrade` との兼ね合い**: 本スクリプトは `/usr/lib/mozc/*` や `/usr/lib/<multiarch>/fcitx5/fcitx5-mozc.so` を置換します。Ubuntu 側の `apt upgrade` で `fcitx5-mozc` / `mozc-server` パッケージが更新されるとカスタムバイナリが上書きされるため、`verify` で SHA-256 不一致の警告が表示された場合は再度 `install` を実行してください。
 - **2 回目以降の再インストールとバックアップ保護**: `/var/lib/mozc-custom-linux/backup/` に既にバックアップがあるファイルは再インストール時に上書きされません（初回のオリジナルシステムファイルが保持されます）。

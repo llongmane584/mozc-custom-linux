@@ -19,8 +19,10 @@ bazelisk build package --config release_build
 `bazel-bin/unix/mozc.zip` contains built files.
 
 💡 For an automated Linux build, CI download, install, verification, and
-uninstall workflow in this repository, see
-[scripts/linux/README.md](../scripts/linux/README.md).
+uninstall workflow in this repository (including the Fcitx5 plugin and GNOME
+Shell floating preedit overlay), see
+[scripts/linux/README.md](../scripts/linux/README.md) and
+[docs/linux_floating_preedit_window.md](linux_floating_preedit_window.md).
 
 ## System Requirements
 
@@ -84,6 +86,20 @@ pkg_config_repository(
 ```
 
 ```
+# Fcitx5 for Linux
+pkg_config_repository(
+    name = "fcitx5",
+    exec_os = ["linux"],
+    packages = [
+        "Fcitx5Config",
+        "Fcitx5Core",
+        "Fcitx5Module",
+        "Fcitx5Utils",
+    ],
+)
+```
+
+```
 # Qt for Linux
 pkg_config_repository(
     name = "qt_linux",
@@ -123,6 +139,17 @@ bazelisk build package --config release_build
 
 `package` is an alias to build Mozc executables and archive them into
 `mozc.zip`.
+
+To build the Fcitx5 Mozc plugin (`fcitx5-mozc.so`) and run the Fcitx5 / Linux
+floating preedit unit tests:
+
+```sh
+ANDROID_NDK_HOME= bazelisk build //unix/fcitx5:fcitx5-mozc.so --config release_build
+ANDROID_NDK_HOME= bazelisk test --test_output=errors //unix/base/... //unix/fcitx5/...
+```
+
+💡 Clear `ANDROID_NDK_HOME` (and `ANDROID_HOME` / `ANDROID_SDK_ROOT`) if they
+point to invalid or unused paths in your shell environment.
 
 ### Clean Bazel's build cache
 
