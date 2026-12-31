@@ -18,6 +18,9 @@ const ANNOTATION_HIGHLIGHT = 2;
 const VERTICAL_GAP_PX = 8;
 const SCREEN_MARGIN_PX = 8;
 const FALLBACK_LINE_HEIGHT_PX = 26;
+const CARD_STACK_GAP_PX = 6;
+const CANDIDATE_RESERVE_HEIGHT_PX = 260;
+const SESSION_ANCHOR_RESET_THRESHOLD_PX = 48;
 
 const OverlayInterfaceXml = `
 <node>
@@ -54,12 +57,95 @@ function createLabel(text, styleClass, allowWrap = false) {
     return label;
 }
 
+function computeVerticalPlacement({
+    lineTop,
+    lineBottom,
+    totalH,
+    preeditH,
+    areaY,
+    areaBottom,
+    shellScale,
+    sessionFlippedAbove,
+    sessionAnchorLineTop,
+}) {
+    const safeScale = (shellScale && shellScale > 0) ? shellScale : 1.0;
+    const resetThreshold = Math.round(
+        SESSION_ANCHOR_RESET_THRESHOLD_PX * safeScale);
+
+    let nextSessionFlippedAbove = Boolean(sessionFlippedAbove);
+    let nextSessionAnchorLineTop = sessionAnchorLineTop;
+    if (nextSessionAnchorLineTop === null ||
+        nextSessionAnchorLineTop === undefined ||
+        Math.abs(lineTop - nextSessionAnchorLineTop) > resetThreshold) {
+        nextSessionFlippedAbove = false;
+        nextSessionAnchorLineTop = lineTop;
+    }
+
+    const reservedTotalH = preeditH +
+        Math.round((CARD_STACK_GAP_PX + CANDIDATE_RESERVE_HEIGHT_PX) *
+                   safeScale);
+    const placementCheckH = Math.max(totalH, reservedTotalH);
+
+    const yBelow = lineBottom + VERTICAL_GAP_PX;
+    const yAbove = lineTop - totalH - VERTICAL_GAP_PX;
+    const minY = areaY + SCREEN_MARGIN_PX;
+    const maxBottom = areaBottom - SCREEN_MARGIN_PX;
+
+    const fitsBelowWithReserve = (yBelow + placementCheckH) <= maxBottom;
+    const fitsAboveWithReserve =
+        (lineTop - placementCheckH - VERTICAL_GAP_PX) >= minY;
+    const fitsActualBelow = (yBelow + totalH) <= maxBottom;
+    const fitsActualAbove = yAbove >= minY;
+
+    const spaceBelow = areaBottom - lineBottom;
+    const spaceAbove = lineTop - areaY;
+
+    let flippedAbove = false;
+    let chosenY;
+
+    if (nextSessionFlippedAbove &&
+        (fitsActualAbove || spaceAbove >= spaceBelow)) {
+        flippedAbove = true;
+        chosenY = Math.max(minY, yAbove);
+    } else if (fitsBelowWithReserve) {
+        flippedAbove = false;
+        chosenY = yBelow;
+    } else if (fitsAboveWithReserve) {
+        flippedAbove = true;
+        chosenY = Math.max(minY, yAbove);
+    } else if (fitsActualBelow && !fitsActualAbove) {
+        flippedAbove = false;
+        chosenY = yBelow;
+    } else if (fitsActualAbove && !fitsActualBelow) {
+        flippedAbove = true;
+        chosenY = yAbove;
+    } else if (spaceAbove >= spaceBelow) {
+        flippedAbove = true;
+        chosenY = Math.max(minY, yAbove);
+    } else {
+        flippedAbove = false;
+        chosenY = Math.max(minY, Math.min(maxBottom - totalH, yBelow));
+    }
+
+    nextSessionFlippedAbove = flippedAbove;
+
+    return {
+        flippedAbove,
+        chosenY,
+        sessionFlippedAbove: nextSessionFlippedAbove,
+        sessionAnchorLineTop: nextSessionAnchorLineTop,
+    };
+}
+
 class PreeditOverlayService {
     constructor() {
         this._destroyed = false;
         this._lastState = null;
         this._lastMeasuredW = 0;
         this._lastMeasuredH = 0;
+        this._lastMeasuredPreeditH = 0;
+        this._sessionFlippedAbove = false;
+        this._sessionAnchorLineTop = null;
         this._repositioning = false;
 
         this._interfaceSettings = new Gio.Settings({
@@ -129,7 +215,13 @@ class PreeditOverlayService {
                 if (allocW > 0 && allocH > 0 &&
                     (Math.abs(allocW - this._lastMeasuredW) > 1 ||
                      Math.abs(allocH - this._lastMeasuredH) > 1)) {
-                    this._positionWithSize(this._lastState, allocW, allocH);
+                    const preeditBox = this._preeditCard.get_allocation_box();
+                    const allocPreeditH = Math.ceil(preeditBox.get_height());
+                    const preeditH = allocPreeditH > 0
+                        ? allocPreeditH
+                        : (this._lastMeasuredPreeditH || allocH);
+                    this._positionWithSize(
+                        this._lastState, allocW, allocH, preeditH);
                 }
             });
 
@@ -233,6 +325,9 @@ class PreeditOverlayService {
         this._lastState = null;
         this._lastMeasuredW = 0;
         this._lastMeasuredH = 0;
+        this._lastMeasuredPreeditH = 0;
+        this._sessionFlippedAbove = false;
+        this._sessionAnchorLineTop = null;
         if (this._container) {
             this._container.hide();
         }
@@ -558,18 +653,24 @@ class PreeditOverlayService {
         if (this._candidateCard.visible) {
             this._candidateCard.ensure_style();
         }
+        const [, preeditNatW] = this._preeditCard.get_preferred_width(-1);
+        const [, preeditNatH] =
+            this._preeditCard.get_preferred_height(preeditNatW);
+        const preeditH = Math.max(1, Math.ceil(preeditNatH));
+
         const [, natWidth] = this._container.get_preferred_width(-1);
         const [, natHeight] = this._container.get_preferred_height(natWidth);
         const totalW = Math.max(1, Math.ceil(natWidth));
         const totalH = Math.max(1, Math.ceil(natHeight));
-        this._positionWithSize(state, totalW, totalH);
+        this._positionWithSize(state, totalW, totalH, preeditH);
     }
 
-    _positionWithSize(state, totalW, totalH) {
+    _positionWithSize(state, totalW, totalH, preeditH = totalH) {
         this._repositioning = true;
         try {
             this._lastMeasuredW = totalW;
             this._lastMeasuredH = totalH;
+            this._lastMeasuredPreeditH = preeditH;
 
             const rect = this._resolveStageCursorRect(state);
 
@@ -608,33 +709,23 @@ class PreeditOverlayService {
                     rect.y + Math.max(rect.height, FALLBACK_LINE_HEIGHT_PX);
             }
 
-            const yBelow = lineBottom + VERTICAL_GAP_PX;
-            const yAbove = lineTop - totalH - VERTICAL_GAP_PX;
-            const fitsBelow =
-                (yBelow + totalH) <= (areaBottom - SCREEN_MARGIN_PX);
-            const fitsAbove = yAbove >= (areaY + SCREEN_MARGIN_PX);
+            const shellScale =
+                St.ThemeContext.get_for_stage(global.stage).scale_factor;
+            const placement = computeVerticalPlacement({
+                lineTop,
+                lineBottom,
+                totalH,
+                preeditH,
+                areaY,
+                areaBottom,
+                shellScale,
+                sessionFlippedAbove: this._sessionFlippedAbove,
+                sessionAnchorLineTop: this._sessionAnchorLineTop,
+            });
+            this._sessionFlippedAbove = placement.sessionFlippedAbove;
+            this._sessionAnchorLineTop = placement.sessionAnchorLineTop;
 
-            let flippedAbove = false;
-            let chosenY;
-            if (fitsBelow) {
-                flippedAbove = false;
-                chosenY = yBelow;
-            } else if (fitsAbove) {
-                flippedAbove = true;
-                chosenY = yAbove;
-            } else {
-                const spaceBelow = areaBottom - lineBottom;
-                const spaceAbove = lineTop - areaY;
-                if (spaceAbove >= spaceBelow) {
-                    flippedAbove = true;
-                    chosenY = Math.max(areaY + SCREEN_MARGIN_PX, yAbove);
-                } else {
-                    flippedAbove = false;
-                    chosenY = Math.min(areaBottom - SCREEN_MARGIN_PX - totalH,
-                                       yBelow);
-                }
-            }
-
+            const {flippedAbove, chosenY} = placement;
             this._setCardStackOrder(flippedAbove);
 
             let chosenX = rect.x;
@@ -660,6 +751,8 @@ class PreeditOverlayService {
     destroy() {
         this._destroyed = true;
         this._lastState = null;
+        this._sessionFlippedAbove = false;
+        this._sessionAnchorLineTop = null;
 
         if (this._ownerId) {
             Gio.bus_unown_name(this._ownerId);
