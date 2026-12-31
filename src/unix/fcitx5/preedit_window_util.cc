@@ -306,4 +306,14 @@ InputPanelPreeditPlan BuildInputPanelPreeditPlan(
   return plan;
 }
 
+bool ShouldDeferPreeditAfterCommit(bool committed_non_empty_result,
+                                   bool has_new_preedit) {
+  return committed_non_empty_result && has_new_preedit;
+}
+
+bool ShouldKeepWaitingForPostCommitCursorRect(bool waiting, bool rect_changed,
+                                              bool has_new_preedit) {
+  return waiting && !rect_changed && has_new_preedit;
+}
+
 }  // namespace fcitx

@@ -472,7 +472,7 @@ void MozcResponseParser::ParseCandidates(
       candidates, ic, engine_, *engine_->config().verticalList);
   mozc_state->SetOverlayCandidates(candidate_list->overlayCandidates(),
                                    candidate_list->cursorIndex());
-  ic->inputPanel().setCandidateList(std::move(candidate_list));
+  mozc_state->SetCandidateList(std::move(candidate_list));
 }
 
 void MozcResponseParser::ParsePreedit(const mozc::commands::Preedit& preedit,
