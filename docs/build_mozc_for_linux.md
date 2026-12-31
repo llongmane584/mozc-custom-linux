@@ -18,6 +18,10 @@ bazelisk build package --config release_build
 
 `bazel-bin/unix/mozc.zip` contains built files.
 
+💡 For an automated Linux build, CI download, install, verification, and
+uninstall workflow in this repository, see
+[scripts/linux/README.md](../scripts/linux/README.md).
+
 ## System Requirements
 
 Due to the diverse nature of Linux desktop ecosystem, continuous builds on

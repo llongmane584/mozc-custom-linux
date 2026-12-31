@@ -10,9 +10,9 @@
 
 - **境界記号正規化**: 括弧や句読点などの記号に囲まれた語句でも変換・予測履歴学習が途切れないようにします。対象記号は `~/.config/mozc/ignore_boundary_symbols.txt` で再ビルド不要にカスタマイズできます。詳細は [Configurable Boundary Symbol Normalization](docs/custom_boundary_symbols.md) を参照してください。
 - **Fcitx5 Mozc クライアント統合**: [fcitx/mozc](https://github.com/fcitx/mozc) 由来の Fcitx5 クライアント（`src/unix/fcitx5/`）を取り込み、Bazel で `fcitx5-mozc.so` をビルド・CI 統合しています。
+- **Linux 向けインストール・管理スクリプト**: `scripts/linux/mozc_install.sh` により、環境診断（`doctor`）・ローカルビルド／CI 成果物／アーカイブからのインストール（バックアップ・原子置換・Fcitx5 再起動付き）・健全性検証（`verify`）・安全な復元アンインストール（`uninstall`）を一貫して行えます。詳細は [Linux Mozc インストール・管理スクリプト](scripts/linux/README.md) を参照してください。
 - **今後の Linux 向け拡張予定**:
   - Fcitx5 向けフローティング変換表示（Preedit ウィンドウ）およびステータスエリアメニューからの切替
-  - Linux 向けインストール・管理スクリプト（`scripts/linux/`）の整備
 
 ## 主な構成・方針
 
@@ -150,6 +150,7 @@ git merge upstream/master
 ### カスタマイズ・他 OS 運用ドキュメント
 
 - [Configurable Boundary Symbol Normalization](docs/custom_boundary_symbols.md)
+- [Linux Mozc インストール・管理スクリプト](scripts/linux/README.md)
 - [macOS フローティング変換表示ガイド](docs/mac_floating_preedit_window.md)
 - [Windows フローティング変換表示ガイド](docs/win_floating_preedit_window.md)
 - [Windows Mozc インストール・管理スクリプト](scripts/win/README.md)
