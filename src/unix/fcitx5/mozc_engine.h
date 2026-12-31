@@ -44,6 +44,7 @@
 #include "base/file_util.h"
 #include "base/system_util.h"
 #include "protocol/commands.pb.h"
+#include "unix/base/preedit_window_config.h"
 #include "unix/fcitx5/i18nwrapper.h"
 #include "unix/fcitx5/mozc_client_interface.h"
 #include "unix/fcitx5/mozc_client_pool.h"
@@ -152,6 +153,13 @@ class MozcEngine final : public InputMethodEngineV2 {
   auto* parser() const { return parser_.get(); }
   auto* pool() const { return pool_.get(); }
 
+  mozc::unix_base::PreeditWindowConfig* preeditWindowConfig() {
+    return &preedit_window_config_;
+  }
+  const mozc::unix_base::PreeditWindowConfig* preeditWindowConfig() const {
+    return &preedit_window_config_;
+  }
+
  private:
   void ResetClientPool();
   PropertyPropagatePolicy GetSharedStatePolicy();
@@ -170,6 +178,7 @@ class MozcEngine final : public InputMethodEngineV2 {
   SimpleAction separatorAction_;
   Menu toolMenu_;
   MozcEngineConfig config_;
+  mozc::unix_base::PreeditWindowConfig preedit_window_config_;
   bool deactivating_ = false;
 
   FCITX_ADDON_DEPENDENCY_LOADER(clipboard, instance_->addonManager());

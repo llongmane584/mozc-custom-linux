@@ -31,8 +31,6 @@
 #include "unix/fcitx5/mozc_response_parser.h"
 
 #include <fcitx-utils/stringutils.h>
-#include <fcitx-utils/textformatflags.h>
-#include <fcitx-utils/utf8.h>
 #include <fcitx/candidatelist.h>
 #include <fcitx/inputcontext.h>
 #include <fcitx/inputpanel.h>
@@ -56,6 +54,7 @@
 #include "unix/fcitx5/i18nwrapper.h"
 #include "unix/fcitx5/mozc_engine.h"
 #include "unix/fcitx5/mozc_state.h"
+#include "unix/fcitx5/preedit_window_util.h"
 #include "unix/fcitx5/surrounding_text_util.h"
 
 namespace fcitx {
@@ -467,40 +466,8 @@ void MozcResponseParser::ParsePreedit(const mozc::commands::Preedit& preedit,
                                       uint32_t position,
                                       InputContext* ic) const {
   auto* mozc_state = engine_->mozcState(ic);
-  Text preedit_text;
-  std::string s;
-
-  for (int i = 0; i < preedit.segment_size(); ++i) {
-    const mozc::commands::Preedit_Segment& segment = preedit.segment(i);
-    const std::string& str = segment.value();
-    if (!utf8::validate(str)) {
-      continue;
-    }
-    TextFormatFlags format_flag;
-
-    switch (segment.annotation()) {
-      case mozc::commands::Preedit_Segment::NONE:
-        break;
-      case mozc::commands::Preedit_Segment::UNDERLINE:
-        format_flag = TextFormatFlag::Underline;
-        break;
-      case mozc::commands::Preedit_Segment::HIGHLIGHT:
-        format_flag = TextFormatFlag::HighLight;
-        break;
-    }
-    s += str;
-
-    preedit_text.append(str, format_flag);
-  }
-
-  int cursor = -1;
-  auto charLength = utf8::length(s);
-  if (charLength >= position) {
-    cursor = utf8::ncharByteLength(s.begin(), position);
-  }
-  preedit_text.setCursor(cursor);
-
-  mozc_state->SetPreeditInfo(std::move(preedit_text));
+  mozc_state->SetPreeditInfo(BuildClientPreeditText(preedit, position),
+                             BuildFloatingPreeditText(preedit));
 }
 
 }  // namespace fcitx
