@@ -21,6 +21,7 @@
 
 #include <fcitx-config/iniparser.h>
 #include <fcitx-config/rawconfig.h>
+#include <fcitx-module/dbus/dbus_public.h>
 #include <fcitx-utils/log.h>
 #include <fcitx-utils/macros.h>
 #include <fcitx-utils/semver.h>
@@ -280,10 +281,46 @@ MozcEngine::MozcEngine(Instance* instance)
                               return true;
                             });
 
+  if (auto* dbus_addon = dbus()) {
+    if (auto* bus = dbus_addon->call<IDBusModule::bus>()) {
+      preedit_overlay_client_ = std::make_unique<PreeditOverlayClient>(
+          bus, [this](int32_t candidate_id) {
+            InputContext* ic = last_overlay_ic_;
+            if (ic == nullptr) {
+              ic = instance_->lastFocusedInputContext();
+            }
+            if (ic == nullptr || instance_->inputMethod(ic) != "mozc") {
+              return;
+            }
+            if (auto* state = mozcState(ic)) {
+              state->SelectCandidate(candidate_id);
+            }
+          });
+    }
+  }
+
+  cursorRectChangedHandle_ = instance_->watchEvent(
+      EventType::InputContextCursorRectChanged, EventWatcherPhase::PostInputMethod,
+      [this](Event& event) {
+        auto& ic_event = static_cast<InputContextEvent&>(event);
+        InputContext* ic = ic_event.inputContext();
+        if (ic == nullptr || !ic->hasFocus() ||
+            instance_->inputMethod(ic) != "mozc") {
+          return;
+        }
+        if (auto* state = mozcState(ic)) {
+          state->UpdateOverlay();
+        }
+      });
+
   reloadConfig();
 }
 
-MozcEngine::~MozcEngine() {}
+MozcEngine::~MozcEngine() {
+  if (preedit_overlay_client_) {
+    preedit_overlay_client_->Hide();
+  }
+}
 
 void MozcEngine::setConfig(const RawConfig& config) {
   config_.load(config, true);
@@ -403,6 +440,31 @@ void MozcEngine::handlePreeditWindowMenuSelect(PreeditWindowMenuItem item,
       mozc_state->DrawAll();
     }
   }
+}
+
+bool MozcEngine::isPreeditOverlayAvailable() const {
+  return preedit_overlay_client_ != nullptr &&
+         preedit_overlay_client_->isAvailable();
+}
+
+void MozcEngine::updatePreeditOverlay(InputContext* ic,
+                                      const PreeditOverlayState& state) {
+  if (!isPreeditOverlayAvailable()) {
+    return;
+  }
+  last_overlay_ic_ = ic;
+  preedit_overlay_client_->Update(state);
+}
+
+void MozcEngine::hidePreeditOverlay(InputContext* ic) {
+  if (preedit_overlay_client_ == nullptr) {
+    return;
+  }
+  if (last_overlay_ic_ != nullptr && ic != nullptr && ic != last_overlay_ic_) {
+    return;
+  }
+  last_overlay_ic_ = nullptr;
+  preedit_overlay_client_->Hide();
 }
 
 AddonInstance* MozcEngine::clipboardAddon() { return clipboard(); }

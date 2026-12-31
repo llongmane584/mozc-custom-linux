@@ -201,10 +201,13 @@ class MozcCandidateList final : public CandidateList,
         }
       }
 
+      std::string label_str;
       if (candidate.has_annotation() && candidate.annotation().has_shortcut()) {
-        labels_.emplace_back(candidate.annotation().shortcut() + ". ");
+        label_str = candidate.annotation().shortcut() + ". ";
+        labels_.emplace_back(label_str);
       } else if (index_visible) {
-        labels_.emplace_back(std::to_string(i + 1) + ". ");
+        label_str = std::to_string(i + 1) + ". ";
+        labels_.emplace_back(label_str);
       } else {
         labels_.emplace_back();
       }
@@ -214,9 +217,15 @@ class MozcCandidateList final : public CandidateList,
         id = candidate.id();
         DCHECK_NE(kBadCandidateId, id) << "Unexpected id is passed.";
       }
+      overlay_candidates_.push_back(
+          PreeditOverlayCandidate{id, label_str, value, comment});
       candidateWords_.emplace_back(std::make_unique<MozcCandidateWord>(
           id, std::move(value), std::move(comment), engine));
     }
+  }
+
+  const std::vector<PreeditOverlayCandidate>& overlayCandidates() const {
+    return overlay_candidates_;
   }
 
   const Text& label(int idx) const override {
@@ -262,6 +271,7 @@ class MozcCandidateList final : public CandidateList,
   CandidateLayoutHint layout_ = CandidateLayoutHint::Vertical;
   int cursor_ = -1;
   std::vector<std::unique_ptr<CandidateWord>> candidateWords_;
+  std::vector<PreeditOverlayCandidate> overlay_candidates_;
 };
 
 }  // namespace
@@ -458,8 +468,11 @@ void MozcResponseParser::ParseCandidates(
     mozc_state->SetAuxString(auxString);
   }
 
-  ic->inputPanel().setCandidateList(std::make_unique<MozcCandidateList>(
-      candidates, ic, engine_, *engine_->config().verticalList));
+  auto candidate_list = std::make_unique<MozcCandidateList>(
+      candidates, ic, engine_, *engine_->config().verticalList);
+  mozc_state->SetOverlayCandidates(candidate_list->overlayCandidates(),
+                                   candidate_list->cursorIndex());
+  ic->inputPanel().setCandidateList(std::move(candidate_list));
 }
 
 void MozcResponseParser::ParsePreedit(const mozc::commands::Preedit& preedit,
@@ -467,7 +480,7 @@ void MozcResponseParser::ParsePreedit(const mozc::commands::Preedit& preedit,
                                       InputContext* ic) const {
   auto* mozc_state = engine_->mozcState(ic);
   mozc_state->SetPreeditInfo(BuildClientPreeditText(preedit, position),
-                             BuildFloatingPreeditText(preedit));
+                             BuildFloatingPreeditText(preedit), preedit);
 }
 
 }  // namespace fcitx

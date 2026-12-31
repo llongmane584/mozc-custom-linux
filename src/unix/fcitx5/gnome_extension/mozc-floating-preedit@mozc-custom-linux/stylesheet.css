@@ -1,0 +1,181 @@
+/* Mozc Floating Preedit Overlay - matching Windows/macOS preedit_window palette */
+
+.mozc-overlay-container {
+  spacing: 6px;
+}
+
+.mozc-preedit-card {
+  border-radius: 10px;
+  padding: 6px 10px;
+  spacing: 6px;
+}
+
+.mozc-preedit-card-light {
+  background-color: #ffffff;
+  border: 1.5px solid #bfc4cf;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+}
+
+.mozc-preedit-card-dark {
+  background-color: #24262b;
+  border: 1.5px solid #5c6370;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+
+.mozc-preedit-segments {
+  spacing: 6px;
+}
+
+.mozc-preedit-segment {
+  spacing: 3px;
+}
+
+.mozc-preedit-text-box {
+  border-radius: 5px;
+  padding: 2px 3px;
+}
+
+.mozc-preedit-text-box-highlight-light {
+  background-color: #e1e9fc;
+  padding: 2px 6px;
+}
+
+.mozc-preedit-text-box-highlight-dark {
+  background-color: #2b446c;
+  padding: 2px 6px;
+}
+
+.mozc-preedit-label {
+  font-size: 13pt;
+  font-weight: normal;
+}
+
+.mozc-preedit-label-light {
+  color: #1a1a1f;
+}
+
+.mozc-preedit-label-dark {
+  color: #f5f7fa;
+}
+
+.mozc-preedit-underline-highlight-light {
+  height: 3px;
+  border-radius: 1.5px;
+  background-color: #2663eb;
+}
+
+.mozc-preedit-underline-highlight-dark {
+  height: 3px;
+  border-radius: 1.5px;
+  background-color: #61a6fa;
+}
+
+.mozc-preedit-underline-normal-light {
+  height: 2px;
+  border-radius: 1px;
+  background-color: #9399a3;
+}
+
+.mozc-preedit-underline-normal-dark {
+  height: 2px;
+  border-radius: 1px;
+  background-color: #9aa1ad;
+}
+
+.mozc-preedit-underline-none {
+  height: 2px;
+  background-color: transparent;
+}
+
+.mozc-preedit-caret-row {
+  spacing: 0px;
+}
+
+.mozc-preedit-caret-light {
+  width: 2px;
+  background-color: #2663eb;
+  border-radius: 1px;
+  margin-top: 2px;
+  margin-bottom: 2px;
+}
+
+.mozc-preedit-caret-dark {
+  width: 2px;
+  background-color: #61a6fa;
+  border-radius: 1px;
+  margin-top: 2px;
+  margin-bottom: 2px;
+}
+
+/* Unified candidate card */
+
+.mozc-candidate-card {
+  border-radius: 10px;
+  padding: 6px 6px;
+  spacing: 2px;
+}
+
+.mozc-candidate-aux {
+  font-size: 10pt;
+  padding: 2px 6px 4px 6px;
+}
+
+.mozc-candidate-aux-light {
+  color: #5c6370;
+}
+
+.mozc-candidate-aux-dark {
+  color: #9aa1ad;
+}
+
+.mozc-candidate-row {
+  border-radius: 6px;
+  padding: 4px 8px;
+  spacing: 6px;
+}
+
+.mozc-candidate-row-focused-light {
+  background-color: #e1e9fc;
+}
+
+.mozc-candidate-row-focused-dark {
+  background-color: #2b446c;
+}
+
+.mozc-candidate-row-hover-light:hover {
+  background-color: #f1f4fa;
+}
+
+.mozc-candidate-row-hover-dark:hover {
+  background-color: #323640;
+}
+
+.mozc-candidate-shortcut {
+  font-size: 11pt;
+  font-weight: bold;
+}
+
+.mozc-candidate-shortcut-light {
+  color: #2663eb;
+}
+
+.mozc-candidate-shortcut-dark {
+  color: #61a6fa;
+}
+
+.mozc-candidate-value {
+  font-size: 12pt;
+  font-weight: normal;
+}
+
+.mozc-candidate-comment {
+  font-size: 10.5pt;
+}
+
+.mozc-candidate-comment-light {
+  color: #6b7280;
+}
+
+.mozc-candidate-comment-dark {
+  color: #9ca3af;
+}

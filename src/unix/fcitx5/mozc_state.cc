@@ -368,9 +368,17 @@ void MozcState::SetResultString(const std::string& result_string) {
   ic_->commitString(result_string);
 }
 
-void MozcState::SetPreeditInfo(Text preedit_info, Text floating_preedit_info) {
+void MozcState::SetPreeditInfo(Text preedit_info, Text floating_preedit_info,
+                               mozc::commands::Preedit raw_preedit) {
   preedit_ = std::move(preedit_info);
   floating_preedit_ = std::move(floating_preedit_info);
+  raw_preedit_ = std::move(raw_preedit);
+}
+
+void MozcState::SetOverlayCandidates(
+    std::vector<PreeditOverlayCandidate> candidates, int32_t focused_index) {
+  overlay_candidates_ = std::move(candidates);
+  focused_candidate_index_ = focused_index;
 }
 
 void MozcState::SetAuxString(const std::string& str) { aux_ = str; }
@@ -401,12 +409,20 @@ void MozcState::SetUrl(const std::string& url) { url_ = url; }
 
 void MozcState::ClearAll() {
   SetPreeditInfo(Text(), Text());
+  overlay_candidates_.clear();
+  focused_candidate_index_ = -1;
   SetAuxString("");
   ic_->inputPanel().reset();
   url_.clear();
 }
 
 void MozcState::DrawAll() {
+  const bool has_preedit = HasNonEmptyPreeditText(floating_preedit_);
+  const bool use_floating =
+      has_preedit &&
+      ShouldUseFloatingPreedit(ic_, *engine_->preeditWindowConfig());
+  const bool overlay_available = engine_->isPreeditOverlayAvailable();
+
   InputPanelPreeditInput input;
   input.client_supports_preedit =
       ic_->capabilityFlags().test(CapabilityFlag::Preedit);
@@ -415,18 +431,47 @@ void MozcState::DrawAll() {
   input.client_preedit = preedit_;
   input.floating_preedit = floating_preedit_;
   input.aux_text = aux_;
-  if (HasNonEmptyPreeditText(floating_preedit_)) {
-    input.use_floating_preedit =
-        ShouldUseFloatingPreedit(ic_, *engine_->preeditWindowConfig());
-  }
+  input.use_floating_preedit = use_floating;
+  input.overlay_active = use_floating && overlay_available;
 
   const InputPanelPreeditPlan plan = BuildInputPanelPreeditPlan(input);
   ic_->inputPanel().setClientPreedit(plan.client_preedit);
   ic_->inputPanel().setPreedit(plan.panel_preedit);
   ic_->inputPanel().setAuxUp(plan.aux_up);
   ic_->inputPanel().setAuxDown(plan.aux_down);
+  if (plan.suppress_panel_candidates) {
+    ic_->inputPanel().setCandidateList(nullptr);
+  }
   ic_->updatePreedit();
   ic_->updateUserInterface(UserInterfaceComponent::InputPanel);
+
+  UpdateOverlay();
+}
+
+void MozcState::UpdateOverlay() {
+  if (!engine_->isPreeditOverlayAvailable()) {
+    return;
+  }
+  const bool has_preedit = HasNonEmptyPreeditText(floating_preedit_);
+  if (!has_preedit || displayUsage_ ||
+      !ShouldUseFloatingPreedit(ic_, *engine_->preeditWindowConfig())) {
+    engine_->hidePreeditOverlay(ic_);
+    return;
+  }
+
+  const Rect& rect = ic_->cursorRect();
+  const bool relative =
+      ic_->capabilityFlags().test(CapabilityFlag::RelativeRect);
+  const double scale = ic_->scaleFactor();
+
+  const PreeditOverlayState state = BuildPreeditOverlayState(
+      raw_preedit_, rect.left(), rect.top(), rect.width(), rect.height(),
+      relative, scale, overlay_candidates_, focused_candidate_index_, aux_);
+  if (state.segments.empty()) {
+    engine_->hidePreeditOverlay(ic_);
+    return;
+  }
+  engine_->updatePreeditOverlay(ic_, state);
 }
 
 void MozcState::OpenUrl() {
@@ -452,6 +497,7 @@ void MozcState::SetUsage(const std::string& title,
 
 void MozcState::DisplayUsage() {
   displayUsage_ = true;
+  engine_->hidePreeditOverlay(ic_);
 
   ic_->inputPanel().reset();
   auto candidateList = std::make_unique<DisplayOnlyCandidateList>();

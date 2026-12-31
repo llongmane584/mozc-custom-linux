@@ -1,0 +1,15 @@
+{
+  "uuid": "mozc-floating-preedit@mozc-custom-linux",
+  "name": "Mozc Floating Preedit Overlay",
+  "description": "Displays a non-overlapping floating preedit card with segment highlight, underlines, and caret for mozc-custom-linux (Fcitx5).",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50"
+  ],
+  "url": "https://github.com/llongmane584/mozc-custom-linux",
+  "version": 1
+}

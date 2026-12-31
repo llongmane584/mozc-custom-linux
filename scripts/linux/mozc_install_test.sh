@@ -126,7 +126,10 @@ setup_mock_runtime() {
   STATE_DIR="/var/lib/mozc-custom-linux"
   PRIV_CMD="auto"
 
-  mkdir -p "${REPO_ROOT}/src" "${HOME_DIR}" "${INSTALL_ROOT}"
+  mkdir -p "${REPO_ROOT}/src/unix/fcitx5/gnome_extension/mozc-floating-preedit@mozc-custom-linux" "${HOME_DIR}" "${INSTALL_ROOT}"
+  printf '{"uuid":"mozc-floating-preedit@mozc-custom-linux"}\n' > "${REPO_ROOT}/src/unix/fcitx5/gnome_extension/mozc-floating-preedit@mozc-custom-linux/metadata.json"
+  printf 'export default class Ext {}\n' > "${REPO_ROOT}/src/unix/fcitx5/gnome_extension/mozc-floating-preedit@mozc-custom-linux/extension.js"
+  printf '.mozc-preedit-card {}\n' > "${REPO_ROOT}/src/unix/fcitx5/gnome_extension/mozc-floating-preedit@mozc-custom-linux/stylesheet.css"
   cat > "${REPO_ROOT}/src/version.bzl" <<'EOF'
 MAJOR = 3
 MINOR = 35
@@ -660,6 +663,9 @@ test_backup_idempotency_and_uninstall_restore() {
   local state_dir="${INSTALL_ROOT}/var/lib/mozc-custom-linux"
   assert_path_exists "${state_dir}/manifest.tsv"
   assert_path_exists "${state_dir}/metadata.env"
+  assert_path_exists "${HOME_DIR}/.local/share/gnome-shell/extensions/mozc-floating-preedit@mozc-custom-linux/extension.js"
+  assert_path_exists "${HOME_DIR}/.local/share/gnome-shell/extensions/mozc-floating-preedit@mozc-custom-linux/metadata.json"
+  assert_path_exists "${HOME_DIR}/.local/share/gnome-shell/extensions/mozc-floating-preedit@mozc-custom-linux/stylesheet.css"
   assert_file_content "${state_dir}/backup/usr/lib/mozc/mozc_server" "orig-server"
   assert_file_content "${INSTALL_ROOT}/usr/lib/mozc/mozc_server" "server-v1"
   assert_file_content "${INSTALL_ROOT}/usr/lib/mozc/mozc_tool" "tool-v1"
@@ -682,6 +688,7 @@ test_backup_idempotency_and_uninstall_restore() {
   assert_file_content "${INSTALL_ROOT}/usr/lib/x86_64-linux-gnu/fcitx5/fcitx5-mozc.so" "orig-so"
   assert_path_not_exists "${INSTALL_ROOT}/usr/lib/mozc/mozc_tool"
   assert_path_not_exists "$state_dir"
+  assert_path_not_exists "${HOME_DIR}/.local/share/gnome-shell/extensions/mozc-floating-preedit@mozc-custom-linux"
 }
 
 test_uninstall_user_data_preservation_and_purge() {
@@ -775,6 +782,48 @@ test_process_stop_and_fcitx5_restart() {
   assert_file_content "$kill_log" "4242:TERM"
   assert_eq "1" "$MOCK_RESTART_CALLED" "should restart Fcitx5 in GUI session"
 
+  # If Fcitx5 immediately respawns mozc_server with a NEW pid after the old pid exits,
+  # terminate_mozc_processes must succeed (since the new binary is already deployed).
+  : > "$kill_log"
+  MOCK_RESTART_CALLED=0
+  ps_calls=0
+  rt_run_cmd() {
+    if [[ "${3:-}" == "ps" ]]; then
+      ps_calls=$(( ps_calls + 1 ))
+      CMD_RC=0
+      CMD_STDERR=""
+      if (( ps_calls == 1 )); then
+        CMD_STDOUT=$'  4242 mozc_server\n  9999 bash'
+      else
+        CMD_STDOUT=$'  7777 mozc_server\n  9999 bash'
+      fi
+      return 0
+    fi
+    prev_rt_run_cmd "$@"
+  }
+  run_main_captured install --archive "$arch_dir" --yes
+  assert_eq "0" "$RUN_RC" "install should succeed when Fcitx5 respawns a new mozc_server PID (err: ${RUN_ERR})"
+  assert_file_content "$kill_log" "4242:TERM"
+  assert_contains "Previous Mozc processes terminated" "$RUN_OUT"
+  assert_eq "1" "$MOCK_RESTART_CALLED" "should still restart Fcitx5 after respawn"
+
+  # If the original PID refuses to exit, terminate_mozc_processes must time out and report it.
+  local fake_now=100
+  rt_now() { printf '%s\n' "$fake_now"; }
+  rt_sleep() { fake_now=$(( fake_now + 3 )); }
+  rt_run_cmd() {
+    if [[ "${3:-}" == "ps" ]]; then
+      CMD_RC=0
+      CMD_STDERR=""
+      CMD_STDOUT=$'  4242 mozc_server\n  9999 bash'
+      return 0
+    fi
+    prev_rt_run_cmd "$@"
+  }
+  run_main_captured install --archive "$arch_dir" --yes
+  assert_ne "0" "$RUN_RC" "install should time out if original PID never exits"
+  assert_contains "mozc_server(pid=4242)" "$RUN_ERR"
+
   # With --no-restart: neither rt_kill_pid nor rt_restart_fcitx5 should be called
   : > "$kill_log"
   MOCK_RESTART_CALLED=0
@@ -828,6 +877,30 @@ test_doctor_all_ok_and_missing_remediation() {
   assert_contains "[INFO] Android env vars" "$RUN_OUT"
   MOCK_ENV_MAP["GTK_IM_MODULE"]="fcitx"
   MOCK_ENV_MAP["ANDROID_HOME"]=""
+
+  # Older gh CLI without --active flag should fall back to `gh auth status`
+  local base_rt_run_cmd=""
+  base_rt_run_cmd="$(declare -f rt_run_cmd)"
+  eval "${base_rt_run_cmd/rt_run_cmd/prev_doctor_rt_run_cmd}"
+  rt_run_cmd() {
+    if [[ "${3:-}" == "gh" && "${4:-}" == "auth" && "${5:-}" == "status" ]]; then
+      if [[ "${6:-}" == "--active" ]]; then
+        CMD_RC=1
+        CMD_STDOUT=""
+        CMD_STDERR="unknown flag: --active"
+        return 0
+      fi
+      CMD_RC=0
+      CMD_STDOUT="Logged in"
+      CMD_STDERR=""
+      return 0
+    fi
+    prev_doctor_rt_run_cmd "$@"
+  }
+  run_main_captured doctor --mode ci
+  assert_eq "0" "$RUN_RC" "doctor should fall back to plain gh auth status when --active is unsupported (out: ${RUN_OUT})"
+  assert_contains "[OK] gh auth: authenticated" "$RUN_OUT"
+  eval "${base_rt_run_cmd}"
 
   # Missing pkg-config module and gh unauthenticated -> exit 1 with Remediation
   MOCK_PKG_CONFIG_MISSING=("Fcitx5Core" "Qt6Widgets")

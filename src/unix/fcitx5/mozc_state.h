@@ -38,10 +38,12 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
 #include "unix/fcitx5/mozc_client_interface.h"
+#include "unix/fcitx5/preedit_window_util.h"
 
 namespace fcitx {
 inline const int32_t kBadCandidateId = -12345;
@@ -75,7 +77,10 @@ class MozcState : public InputContextProperty {
   // Displays a 'preedit' string on FCITX UI. This function takes ownership
   // of preedit_info. If the parameter is empty, hides the string currently
   // displayed.
-  void SetPreeditInfo(Text preedit_info, Text floating_preedit_info = Text());
+  void SetPreeditInfo(Text preedit_info, Text floating_preedit_info = Text(),
+                      mozc::commands::Preedit raw_preedit = {});
+  void SetOverlayCandidates(std::vector<PreeditOverlayCandidate> candidates,
+                            int32_t focused_index);
   // Displays an auxiliary message (e.g., an error message, a title of
   // candidate window). If the string is empty (""), hides the message
   // currently being displayed.
@@ -104,6 +109,7 @@ class MozcState : public InputContextProperty {
   void SetUsage(const std::string& title, const std::string& description);
 
   void DrawAll();
+  void UpdateOverlay();
 
  private:
   void DisplayUsage();
@@ -156,6 +162,9 @@ class MozcState : public InputContextProperty {
   bool displayUsage_ = false;
   Text preedit_;
   Text floating_preedit_;
+  mozc::commands::Preedit raw_preedit_;
+  std::vector<PreeditOverlayCandidate> overlay_candidates_;
+  int32_t focused_candidate_index_ = -1;
   std::string aux_;  // error tooltip, or candidate window title.
   std::string url_;  // URL to be opened by a browser.
   std::string description_;

@@ -61,6 +61,19 @@ TextFormatFlags FormatFlagForAnnotation(
   return TextFormatFlag::NoFlag;
 }
 
+int32_t OverlayAnnotationForProto(
+    mozc::commands::Preedit_Segment::Annotation annotation) {
+  switch (annotation) {
+    case mozc::commands::Preedit_Segment::NONE:
+      return kPreeditOverlayAnnotationNone;
+    case mozc::commands::Preedit_Segment::UNDERLINE:
+      return kPreeditOverlayAnnotationUnderline;
+    case mozc::commands::Preedit_Segment::HIGHLIGHT:
+      return kPreeditOverlayAnnotationHighlight;
+  }
+  return kPreeditOverlayAnnotationNone;
+}
+
 }  // namespace
 
 std::string ResolveTargetProgramName(absl::string_view raw_program) {
@@ -183,6 +196,56 @@ Text BuildFloatingPreeditText(const mozc::commands::Preedit& preedit) {
   return floating_text;
 }
 
+PreeditOverlayState BuildPreeditOverlayState(
+    const mozc::commands::Preedit& preedit, int32_t rect_x, int32_t rect_y,
+    int32_t rect_w, int32_t rect_h, bool relative, double scale,
+    std::vector<PreeditOverlayCandidate> candidates,
+    int32_t focused_candidate_index, absl::string_view aux_text) {
+  PreeditOverlayState state;
+  state.rect_x = rect_x;
+  state.rect_y = rect_y;
+  state.rect_w = rect_w;
+  state.rect_h = rect_h;
+  state.relative = relative;
+  state.scale = scale > 0.0 ? scale : 1.0;
+  state.candidates = std::move(candidates);
+  state.focused_candidate_index =
+      (focused_candidate_index >= 0 &&
+       static_cast<size_t>(focused_candidate_index) < state.candidates.size())
+          ? focused_candidate_index
+          : -1;
+  if (!aux_text.empty()) {
+    state.aux_text = absl::StrCat("[", aux_text, "]");
+  }
+
+  bool has_highlight = false;
+  size_t total_chars = 0;
+  state.segments.reserve(preedit.segment_size());
+
+  for (int i = 0; i < preedit.segment_size(); ++i) {
+    const mozc::commands::Preedit_Segment& segment = preedit.segment(i);
+    const std::string& str = segment.value();
+    if (str.empty() || !utf8::validate(str)) {
+      continue;
+    }
+    const int32_t annotation = OverlayAnnotationForProto(segment.annotation());
+    if (annotation == kPreeditOverlayAnnotationHighlight) {
+      has_highlight = true;
+    }
+    total_chars += utf8::length(str);
+    state.segments.push_back(PreeditOverlaySegment{str, annotation});
+  }
+
+  if (state.segments.empty() || has_highlight) {
+    state.cursor_char = -1;
+  } else {
+    state.cursor_char = static_cast<int32_t>(
+        std::min<size_t>(preedit.cursor(), total_chars));
+  }
+
+  return state;
+}
+
 InputPanelPreeditPlan BuildInputPanelPreeditPlan(
     const InputPanelPreeditInput& input) {
   InputPanelPreeditPlan plan;
@@ -193,9 +256,25 @@ InputPanelPreeditPlan BuildInputPanelPreeditPlan(
 
   if (input.use_floating_preedit) {
     if (HasNonEmptyPreeditText(input.floating_preedit)) {
-      plan.panel_preedit = input.floating_preedit;
-      if (!formatted_aux.empty()) {
-        plan.aux_down = Text(formatted_aux);
+      // Preserve inline clientPreedit when supported (matching Windows/macOS
+      // auxiliary overlay UX).
+      if (input.client_supports_preedit &&
+          HasNonEmptyPreeditText(input.client_preedit)) {
+        plan.client_preedit = input.client_preedit;
+        if (input.cursor_at_beginning) {
+          plan.client_preedit.setCursor(0);
+        }
+      }
+      if (input.overlay_active) {
+        // Dedicated overlay renders both the floating preedit card and
+        // candidates cohesively; keep all InputPanel UI slots empty so
+        // Kimpanel does not pop up and clamp over the inline prompt.
+        plan.suppress_panel_candidates = true;
+      } else {
+        plan.panel_preedit = input.floating_preedit;
+        if (!formatted_aux.empty()) {
+          plan.aux_down = Text(formatted_aux);
+        }
       }
     } else if (!formatted_aux.empty()) {
       plan.aux_up = Text(formatted_aux);
