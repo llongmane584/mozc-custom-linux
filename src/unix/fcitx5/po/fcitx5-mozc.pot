@@ -15,6 +15,10 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
+#: preedit_window_menu.cc:131
+msgid " (Auto Mode Only)"
+msgstr ""
+
 #: mozc_engine.h:94 mozc_engine.cc:198
 msgid "About Mozc"
 msgstr ""
@@ -29,6 +33,22 @@ msgstr ""
 
 #: mozc_engine.h:55
 msgid "Always"
+msgstr ""
+
+#: preedit_window_menu.cc:128
+msgid "Always Show"
+msgstr ""
+
+#: preedit_window_menu.cc:127
+msgid "Auto (Terminals & IDEs)"
+msgstr ""
+
+#: preedit_window_menu.cc:132
+msgid "Auto Mode Target (Unknown)"
+msgstr ""
+
+#: preedit_window_menu.cc:130
+msgid "Auto Mode Target: "
 msgstr ""
 
 #: mozc_engine.h:88 mozc_engine.cc:175
@@ -49,6 +69,10 @@ msgstr ""
 
 #: mozc_engine.h:83
 msgid "Fix embedded preedit cursor at the beginning of the preedit"
+msgstr ""
+
+#: preedit_window_menu.cc:126
+msgid "Floating Preedit Window"
 msgstr ""
 
 #: mozc_engine.h:52
@@ -105,6 +129,10 @@ msgstr ""
 
 #: mozc_engine.h:53
 msgid "No"
+msgstr ""
+
+#: preedit_window_menu.cc:129
+msgid "Off"
 msgstr ""
 
 #: mozc_engine.h:55

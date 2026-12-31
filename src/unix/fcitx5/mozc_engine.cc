@@ -39,6 +39,7 @@
 #include <cstddef>
 #include <memory>
 #include <string>
+#include <utility>
 
 #include "base/init_mozc.h"
 #include "base/process.h"
@@ -48,6 +49,8 @@
 #include "unix/fcitx5/mozc_client_pool.h"
 #include "unix/fcitx5/mozc_response_parser.h"
 #include "unix/fcitx5/mozc_state.h"
+#include "unix/fcitx5/preedit_window_menu.h"
+#include "unix/fcitx5/preedit_window_util.h"
 
 namespace fcitx {
 
@@ -124,6 +127,44 @@ void MozcModeSubAction::activate(InputContext* ic) {
   mozc_state->SendCompositionMode(mode_);
 }
 
+const struct PreeditWindowMenuItemInfo {
+  const char* name;
+  PreeditWindowMenuItem item;
+} kPreeditWindowMenuItems[] = {
+    {"mozc-preedit-window-header", PreeditWindowMenuItem::kHeader},
+    {"mozc-preedit-window-auto", PreeditWindowMenuItem::kModeAuto},
+    {"mozc-preedit-window-always", PreeditWindowMenuItem::kModeAlways},
+    {"mozc-preedit-window-off", PreeditWindowMenuItem::kModeOff},
+    {"mozc-preedit-window-toggle-app", PreeditWindowMenuItem::kToggleApp},
+};
+
+MozcPreeditWindowSubAction::MozcPreeditWindowSubAction(
+    MozcEngine* engine, PreeditWindowMenuItem item)
+    : engine_(engine), item_(item) {
+  setCheckable(item == PreeditWindowMenuItem::kModeAuto ||
+               item == PreeditWindowMenuItem::kModeAlways ||
+               item == PreeditWindowMenuItem::kModeOff);
+}
+
+std::string MozcPreeditWindowSubAction::shortText(InputContext* ic) const {
+  return GetPreeditWindowMenuItemText(item_,
+                                      engine_->preeditWindowMenuState(ic));
+}
+
+std::string MozcPreeditWindowSubAction::longText(InputContext* ic) const {
+  return GetPreeditWindowMenuItemText(item_,
+                                      engine_->preeditWindowMenuState(ic));
+}
+
+bool MozcPreeditWindowSubAction::isChecked(InputContext* ic) const {
+  return IsPreeditWindowMenuItemChecked(item_,
+                                        engine_->preeditWindowMenuState(ic));
+}
+
+void MozcPreeditWindowSubAction::activate(InputContext* ic) {
+  engine_->handlePreeditWindowMenuSelect(item_, ic);
+}
+
 // This array must correspond with the CompositionMode enum in the
 // mozc/session/command.proto file.
 static_assert(mozc::commands::NUM_OF_COMPOSITIONS == kNumCompositionModes,
@@ -142,7 +183,8 @@ MozcEngine::MozcEngine(Instance* instance)
     : instance_(Init(instance)),
       parser_(std::make_unique<MozcResponseParser>(this)),
       client_(createClient()),
-      factory_([this](InputContext& ic) { return new MozcState(&ic, this); }) {
+      factory_([this](InputContext& ic) { return new MozcState(&ic, this); }),
+      preedit_window_menu_labels_(ResolvePreeditWindowMenuLabels()) {
   pool_ = std::make_unique<MozcClientPool>(GetSharedStatePolicy());
   for (auto command :
        {mozc::commands::DIRECT, mozc::commands::HIRAGANA,
@@ -174,8 +216,9 @@ MozcEngine::MozcEngine(Instance* instance)
   version.setMinor(0);
   version.setPatch(22);
   // Where we fix the support for separator
-  if (auto fcitxVersion = SemanticVersion::parse(Instance::version());
-      fcitxVersion && *fcitxVersion >= version) {
+  const auto fcitxVersion = SemanticVersion::parse(Instance::version());
+  const bool supportsSeparator = fcitxVersion && *fcitxVersion >= version;
+  if (supportsSeparator) {
     toolMenu_.addAction(&separatorAction_);
   }
 
@@ -214,6 +257,20 @@ MozcEngine::MozcEngine(Instance* instance)
   toolMenu_.addAction(&addWordAction_);
   toolMenu_.addAction(&aboutAction_);
 
+  preeditWindowSeparatorAction_.setSeparator(true);
+  instance_->userInterfaceManager().registerAction(
+      "mozc-preedit-window-separator", &preeditWindowSeparatorAction_);
+  if (supportsSeparator) {
+    toolMenu_.addAction(&preeditWindowSeparatorAction_);
+  }
+
+  for (const auto& info : kPreeditWindowMenuItems) {
+    auto action = std::make_unique<MozcPreeditWindowSubAction>(this, info.item);
+    instance_->userInterfaceManager().registerAction(info.name, action.get());
+    toolMenu_.addAction(action.get());
+    preeditWindowActions_.push_back(std::move(action));
+  }
+
   toolAction_.setMenu(&toolMenu_);
 
   globalConfigReloadHandle_ =
@@ -237,6 +294,7 @@ void MozcEngine::setConfig(const RawConfig& config) {
 void MozcEngine::reloadConfig() {
   readAsIni(config_, "conf/mozc.conf");
   ResetClientPool();
+  refreshPreeditWindowMenu(instance_->lastFocusedInputContext());
 }
 void MozcEngine::activate(const fcitx::InputMethodEntry& /*entry*/,
                           fcitx::InputContextEvent& event) {
@@ -247,6 +305,7 @@ void MozcEngine::activate(const fcitx::InputMethodEntry& /*entry*/,
   auto* mozc_state = mozcState(ic);
   mozc_state->FocusIn();
   ic->statusArea().addAction(StatusGroup::InputMethod, &toolAction_);
+  refreshPreeditWindowMenu(ic);
 }
 void MozcEngine::deactivate(const fcitx::InputMethodEntry& /*entry*/,
                             fcitx::InputContextEvent& event) {
@@ -308,6 +367,42 @@ void MozcEngine::compositionModeUpdated(InputContext* ic) {
     modeAction->update(ic);
   }
   ic->updateUserInterface(UserInterfaceComponent::StatusArea);
+}
+
+PreeditWindowMenuState MozcEngine::preeditWindowMenuState(
+    InputContext* ic) const {
+  return BuildPreeditWindowMenuState(cached_preedit_window_config_,
+                                     ResolveTargetProgramName(ic),
+                                     preedit_window_menu_labels_);
+}
+
+void MozcEngine::refreshPreeditWindowMenu(InputContext* ic) {
+  cached_preedit_window_config_ = preedit_window_config_.Load();
+  const PreeditWindowMenuState state = preeditWindowMenuState(ic);
+  for (const auto& action : preeditWindowActions_) {
+    action->setCheckable(
+        IsPreeditWindowMenuItemCheckable(action->item(), state));
+    if (ic != nullptr) {
+      action->update(ic);
+    }
+  }
+  if (ic != nullptr) {
+    ic->updateUserInterface(UserInterfaceComponent::StatusArea);
+  }
+}
+
+void MozcEngine::handlePreeditWindowMenuSelect(PreeditWindowMenuItem item,
+                                               InputContext* ic) {
+  const std::string program = ResolveTargetProgramName(ic);
+  bool config_updated = false;
+  HandlePreeditWindowMenuSelect(item, program, &preedit_window_config_,
+                                &config_updated);
+  refreshPreeditWindowMenu(ic);
+  if (config_updated && ic != nullptr) {
+    if (auto* mozc_state = mozcState(ic)) {
+      mozc_state->DrawAll();
+    }
+  }
 }
 
 AddonInstance* MozcEngine::clipboardAddon() { return clipboard(); }
