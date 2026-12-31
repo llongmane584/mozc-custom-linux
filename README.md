@@ -10,9 +10,8 @@
 
 - **境界記号正規化**: 括弧や句読点などの記号に囲まれた語句でも変換・予測履歴学習が途切れないようにします。対象記号は `~/.config/mozc/ignore_boundary_symbols.txt` で再ビルド不要にカスタマイズできます。詳細は [Configurable Boundary Symbol Normalization](docs/custom_boundary_symbols.md) を参照してください。
 - **Fcitx5 Mozc クライアント統合**: [fcitx/mozc](https://github.com/fcitx/mozc) 由来の Fcitx5 クライアント（`src/unix/fcitx5/`）を取り込み、Bazel で `fcitx5-mozc.so` をビルド・CI 統合しています。
-- **Linux 向けインストール・管理スクリプト**: `scripts/linux/mozc_install.sh` により、環境診断（`doctor`）・ローカルビルド／CI 成果物／アーカイブからのインストール（バックアップ・原子置換・Fcitx5 再起動付き）・健全性検証（`verify`）・安全な復元アンインストール（`uninstall`）を一貫して行えます。詳細は [Linux Mozc インストール・管理スクリプト](scripts/linux/README.md) を参照してください。
-- **今後の Linux 向け拡張予定**:
-  - Fcitx5 向けフローティング変換表示（Preedit ウィンドウ）およびステータスエリアメニューからの切替
+- **Fcitx5 フローティング変換表示（Preedit ウィンドウ）とステータスエリアメニュー切替**: ターミナルや IDE 内蔵ターミナル上の TUI（`agy` CLI、`claude code` 等）でも文節境界・選択状態・カーソル位置・変換候補を明確に表示します（GNOME 環境では専用 GNOME Shell オーバーレイ拡張 `mozc-floating-preedit@mozc-custom-linux` を自動利用し、非 GNOME 環境では Fcitx5 標準パネルへフォールバック）。ステータスエリアメニューおよび `~/.config/mozc/preedit_window_config.txt` からモード（`自動` / `常に表示` / `オフ`）と対象アプリを切替可能です。詳細は [Linux フローティング変換表示ガイド](docs/linux_floating_preedit_window.md) を参照してください。
+- **Linux 向けインストール・管理スクリプト**: `scripts/linux/mozc_install.sh` により、環境診断（`doctor`）・ローカルビルド／CI 成果物／アーカイブからのインストール（バックアップ・原子置換・GNOME Shell 拡張導入・Fcitx5 再起動付き）・健全性検証（`verify`）・安全な復元アンインストール（`uninstall`）を一貫して行えます。詳細は [Linux Mozc インストール・管理スクリプト](scripts/linux/README.md) を参照してください。
 
 ## 主な構成・方針
 
@@ -93,8 +92,10 @@ bazelisk build //unix/fcitx5:fcitx5-mozc.so --config release_build
 ```bash
 cd src
 
-# 境界記号正規化・レンダラー・Linux 関連ターゲットの主要テストを実行
-bazelisk test --test_output=errors \
+# 境界記号正規化・フローティング変換表示・レンダラー・Linux 関連ターゲットの主要テストを実行
+ANDROID_NDK_HOME= bazelisk test --test_output=errors \
+  //unix/base/... \
+  //unix/fcitx5/... \
   //config:boundary_symbol_config_test \
   //rewriter:user_segment_history_rewriter_test \
   //prediction:user_history_predictor_test \
@@ -103,6 +104,9 @@ bazelisk test --test_output=errors \
   //unix/ibus:all \
   //session:session_handler_test \
   //client:client_impl_test
+
+# Linux インストール・管理スクリプトのユニットテスト
+cd .. && ./scripts/linux/mozc_install_test.sh
 ```
 
 全テストを実行する場合は上流 CI（`.github/workflows/linux.yaml`）と同様に以下を使用します。
@@ -150,6 +154,7 @@ git merge upstream/master
 ### カスタマイズ・他 OS 運用ドキュメント
 
 - [Configurable Boundary Symbol Normalization](docs/custom_boundary_symbols.md)
+- [Linux フローティング変換表示ガイド](docs/linux_floating_preedit_window.md)
 - [Linux Mozc インストール・管理スクリプト](scripts/linux/README.md)
 - [macOS フローティング変換表示ガイド](docs/mac_floating_preedit_window.md)
 - [Windows フローティング変換表示ガイド](docs/win_floating_preedit_window.md)
