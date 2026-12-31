@@ -1,131 +1,122 @@
-# mozc-custom-win
+# mozc-custom-linux
 
-[![Windows](https://github.com/llongmane584/mozc-custom-win/actions/workflows/windows.yaml/badge.svg)](https://github.com/llongmane584/mozc-custom-win/actions/workflows/windows.yaml)
+[![Linux](https://github.com/llongmane584/mozc-custom-linux/actions/workflows/linux.yaml/badge.svg)](https://github.com/llongmane584/mozc-custom-linux/actions/workflows/linux.yaml)
 
-[google/mozc](https://github.com/google/mozc) および [llongmane584/mozc-custom](https://github.com/llongmane584/mozc-custom) をベースにした、Windows 向け個人カスタマイズ用の Mozc リポジトリです。
+[google/mozc](https://github.com/google/mozc) および [llongmane584/mozc-custom](https://github.com/llongmane584/mozc-custom) / [llongmane584/mozc-custom-win](https://github.com/llongmane584/mozc-custom-win) をベースにした、Linux（Ubuntu / Fcitx5 中心）向け個人カスタマイズ用の Mozc リポジトリです。
 
 > Mozc は [Google 日本語入力](http://www.google.com/intl/ja/ime/) に由来する OSS プロジェクトであり、Google の公式サポート対象ではありません。
 
 ## 主なカスタマイズ機能
 
-- **フローティング変換表示（Preedit ウィンドウ）**: Windows Terminal や IDE 内蔵ターミナル上の TUI / CLI ツールでも文節境界・選択中ハイライト・入力中キャレットを視認できるよう、補助オーバーレイを表示します。タスクバーの IME 右クリックメニューから即時切替（`自動` / `常に表示` / `オフ` / 現在アプリの対象トグル）でき、AppContainer 環境でも永続化されます。詳細は [Windows フローティング変換表示ガイド](docs/win_floating_preedit_window.md) を参照してください。
-- **境界記号正規化**: 括弧や句読点などの記号に囲まれた語句でも変換・予測履歴学習が途切れないようにします。対象記号は `%USERPROFILE%\AppData\LocalLow\Mozc\ignore_boundary_symbols.txt` で再ビルド不要にカスタマイズできます。詳細は [Configurable Boundary Symbol Normalization](docs/custom_boundary_symbols.md) を参照してください。
-- **Windows 管理スクリプト**: 環境診断・ビルド・CI 成果物取得・インストール・健全性検証・アンインストールを一貫して行う PowerShell CLI を提供しています。詳細は [Windows Mozc インストール・管理スクリプト](scripts/win/README.md) を参照してください。
+- **境界記号正規化**: 括弧や句読点などの記号に囲まれた語句でも変換・予測履歴学習が途切れないようにします。対象記号は `~/.config/mozc/ignore_boundary_symbols.txt` で再ビルド不要にカスタマイズできます。詳細は [Configurable Boundary Symbol Normalization](docs/custom_boundary_symbols.md) を参照してください。
+- **今後の Linux 向け拡張予定**:
+  - Fcitx5 Mozc クライアント（`src/unix/fcitx5/`）の統合とビルド対応
+  - Fcitx5 向けフローティング変換表示（Preedit ウィンドウ）およびステータスエリアメニューからの切替
+  - Linux 向けインストール・管理スクリプト（`scripts/linux/`）の整備
 
 ## 主な構成・方針
 
-- **対象環境**: Windows 10 / 11（64-bit x64）向け `Mozc64.msi` のビルド・検証・導入を主対象とします（ARM64 クロスビルドは既定対象外）。
-- **既存カスタマイズ**: `mozc-custom` から引き継いだ境界記号正規化などの独自機能・テストを維持します。
-- **差分管理**: 上流 `google/mozc` および `mozc-custom` との差分管理・マージコンフリクト回避のため、`scripts/mac/` や `src/mac/` などの既存ファイルは保持し、Windows 向けスクリプト・ドキュメントは独立したディレクトリへ配置していく方針です。
+- **対象環境**: Linux（Ubuntu 26.04 LTS x86_64）上の **Fcitx5** 利用を主対象としつつ、上流の Linux パッケージ（`mozc.zip`: `mozc_server`, `mozc_tool`, `mozc_renderer`, `ibus-engine-mozc`, `mozc_emacs_helper` 等）のビルド・テストを維持します。
+- **既存カスタマイズ**: `mozc-custom` / `mozc-custom-win` から引き継いだ境界記号正規化などの独自機能・テストを維持します。
+- **差分管理**: 上流 `google/mozc` および macOS / Windows 版との差分管理・マージコンフリクト回避のため、既存の `scripts/mac/`・`scripts/win/`・`src/mac/`・`src/win32/` は保持し、Linux 向けスクリプト・ドキュメントは独立したディレクトリへ配置していく方針です。
 - **CI 運用**: `.github/workflows/*.yaml` はすべて手動実行（`workflow_dispatch`）のみとしています。
 
-## 前提環境（Windows x64）
+## 前提環境（Ubuntu 26.04 LTS x86_64）
 
-- **OS**: Windows 10 / 11（64-bit x64）
-- **Windows 開発者モード**: 有効化が必要（`src/.bazelrc` の `--windows_enable_symlinks` を非管理者シェルで動作させるため）
-- **Visual Studio 2022** または **Visual Studio Build Tools 2026**（v18）の以下コンポーネント:
-  - Windows 11 SDK
-  - MSVC C++ x64/x86 ビルドツール（最新）
-  - **C++ ATL**（x86 および x64、`Microsoft.VisualStudio.Component.VC.ATL`）
-  - CMake（Visual Studio 同梱版で可）
-- **Python 3.12 以降**（**3.14 以降推奨**: `update_deps.py` で LLVM の Zstandard 版約 276 MB を利用でき、`.tar.xz` 版約 901 MB より高速に展開できます）
-- **`.NET 6` 以降**（`dotnet` コマンド）
-- **[Bazelisk](https://github.com/bazelbuild/bazelisk)**（`winget install --id Bazel.Bazelisk` 等）
+- **OS**: Ubuntu 26.04 LTS（x86_64）
+- **C++ ツールチェインおよび基本ビルドツール**:
+  - `build-essential`（GCC 15 / G++ / GNU `ld`）、`pkg-config`、`cmake`
+- **上流 Linux パッケージ（`mozc.zip`）ビルド用開発パッケージ**:
+  - `libibus-1.0-dev`
+  - `qt6-base-dev`（`Qt6Core` / `Qt6Gui` / `Qt6Widgets` および `moc` / `uic` / `rcc`）
+- **Fcitx5 クライアントビルド向け開発パッケージ**（今後の Fcitx5 統合用）:
+  - `fcitx5-modules-dev`、`libfcitx5core-dev`、`libfcitx5utils-dev`、`libfcitx5config-dev`
+- **[Bazelisk](https://github.com/bazelbuild/bazelisk)**: `src/.bazeliskrc` で指定された Bazel バージョン（現在 `9.0.2`）を自動取得します
 - **GitHub Actions 成果物を利用する場合**: [GitHub CLI (`gh`)](https://cli.github.com/)
 
-## インストール・管理（推奨: 管理スクリプト）
+### 依存パッケージおよび Bazelisk の導入例
 
-Windows 10（1809 以降）/ Windows 11（64-bit x64）では、`scripts/win/mozc_install.ps1` で環境診断・ビルド／CI 取得・インストール・検証・アンインストールを一括実行できます。
+```bash
+# 必須開発パッケージの導入
+sudo apt-get update
+sudo apt-get install -y \
+  build-essential \
+  pkg-config \
+  libibus-1.0-dev \
+  qt6-base-dev \
+  fcitx5-modules-dev \
+  libfcitx5core-dev \
+  libfcitx5utils-dev \
+  libfcitx5config-dev
 
-```powershell
-# 前提環境の診断
-.\scripts\win\mozc_install.ps1 doctor
-
-# ローカルビルドしてインストール（既存の Qt が一致する場合は再利用）
-.\scripts\win\mozc_install.ps1 install
-
-# GitHub Actions の最新成功ビルドからインストール
-.\scripts\win\mozc_install.ps1 install -FromCi
-
-# 導入状態の健全性チェック
-.\scripts\win\mozc_install.ps1 verify
-
-# アンインストール（既定でユーザー辞書・設定は保持）
-.\scripts\win\mozc_install.ps1 uninstall
+# Bazelisk の導入例（~/.local/bin が PATH に含まれている場合）
+mkdir -p ~/.local/bin
+curl -fsSL -o ~/.local/bin/bazelisk \
+  https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-linux-amd64
+chmod +x ~/.local/bin/bazelisk
 ```
 
-詳細なオプションは [scripts/win/README.md](scripts/win/README.md) を参照してください。
+## ローカルビルド手順（Linux）
 
-## ローカルビルド手順（手動実行・Windows x64）
+```bash
+git clone https://github.com/llongmane584/mozc-custom-linux.git
+cd mozc-custom-linux/src
 
-```powershell
-git clone https://github.com/llongmane584/mozc-custom-win.git
-cd mozc-custom-win\src
-
-# 1. ビルド依存（Qt ソース / LLVM / MSYS2 / Ninja / .NET tools）の取得
-python build_tools/update_deps.py
-
-# 2. Qt 6.9.1 リリースビルド
-python build_tools/build_qt.py --release --confirm_license
-
-# 3. Mozc64.msi のリリースビルド
+# 上流 Linux パッケージ（mozc.zip）のリリースビルド
 bazelisk build package --config release_build
 ```
 
-ビルドが成功すると `src/bazel-bin/win32/installer/Mozc64.msi` が生成されます。インストールは以下で起動できます。
+ビルドが成功すると `src/bazel-bin/unix/mozc.zip` が生成されます。アーカイブには主に以下のファイルが含まれます。
 
-```powershell
-python build_tools/open.py bazel-bin/win32/installer/Mozc64.msi
-```
+- `usr/lib/mozc/mozc_server`
+- `usr/lib/mozc/mozc_tool`
+- `usr/lib/mozc/mozc_renderer`
+- `usr/lib/ibus-mozc/ibus-engine-mozc`
+- `usr/share/ibus/component/mozc.xml`
+- `usr/bin/mozc_emacs_helper` / `usr/share/emacs/site-lisp/emacs-mozc/mozc.el`
+- `usr/share/icons/mozc/...` / `usr/share/ibus-mozc/...`
 
-### ローカルビルド時の注意点
+### ローカルビルド時の注意点（Ubuntu 26.04 検証メモ）
 
-- **Visual Studio Build Tools 2026 の自動検出**: `src/bazel/bazel_wrapper/bazel.bat` が `python build_tools/vs_util.py` 経由で `BAZEL_VC` を自動設定します（VS 2022 があれば優先、なければ VS 2026 を検出）。PATH 上で `python` コマンドが実行できることを確認してください。自動検出できない場合のみ `BAZEL_VC` を明示設定してください。
-- **C++ ATL の不足**: Build Tools の既定ワークロードでは C++ ATL が入らない場合があります。未導入の場合は Visual Studio Installer で `Microsoft.VisualStudio.Component.VC.ATL` を追加してください。
-- **Windows 開発者モード**: 無効のままだと Bazel のシンボリックリンク作成で権限エラーになります。「設定」→「システム」→「開発者向け」→「開発者モード」をオンにしてください。
-- **Android 関連環境変数**: `ANDROID_NDK_HOME` 等に無効なパスが設定されている場合は空にしてビルドしてください（`.github/workflows/windows.yaml` 参照）。
-- **Bazelisk の PATH 反映**: `winget install --id Bazel.Bazelisk` 直後は現在のシェルへ PATH が反映されない場合があります。新しいターミナルを開き直してから実行してください。
-- **日本語版 Visual Studio での警告**: 日本語ロケール環境では Bazel が `/showIncludes` の出力を解釈できずヘッダープルーニング無効の警告が出ます。ビルド自体は成功しますが、インクリメンタルビルドを高速化したい場合は Visual Studio に英語言語パックを追加して `bazelisk sync --configure` を実行してください。
+- **GCC 15 + リンカの `.sframe` 問題（`--config no_sframe`）**: Ubuntu 26.04.1 LTS の標準ツールチェイン（GCC 15.2.0 + GNU `ld`）では、`--config no_sframe` なしで `bazelisk build package --config release_build` およびユニットテストが正常に完了します。GCC 15+ と LLD 19+ を組み合わせた環境で `relocation refers to a discarded section` エラーが出る場合は、`--config no_sframe` を付与してください（[docs/build_mozc_for_linux.md](docs/build_mozc_for_linux.md) 参照）。
+- **Android 関連環境変数**: `ANDROID_NDK_HOME` や `ANDROID_HOME` に無効なパスが設定されていると Bazel のリポジトリ設定で失敗する場合があります。不要な Android 環境変数が設定されている場合は `ANDROID_NDK_HOME=` のように空にして実行してください（`.github/workflows/linux.yaml` 参照）。
+- **Bazel バージョンとキャッシュ**: `bazelisk` は `src/.bazeliskrc` に記載された Bazel バージョン（現在 `9.0.2`）を自動取得します。開発パッケージの追加・更新後にキャッシュ不整合が起きた場合は `bazelisk clean --expunge` を実行してください。
+- **ビルド時の既知の警告**: Bazel 9 + Python 3.14 / GCC 15 環境では、`rules_python` の `__init__.py` 自動生成警告、Python スクリプトの `codecs.open()` DeprecationWarning、一部コードの非推奨属性警告が出力されますが、ビルドおよびテスト結果には影響しません。
 
-## テスト実行（Windows）
+## テスト実行（Linux）
 
-```powershell
-# 管理スクリプトの PowerShell ユニットテスト
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\win\mozc_install.Tests.ps1
-
+```bash
 cd src
 
-# 主要テストの実行（境界記号正規化・フローティング変換表示・TSF メニュー）
-bazelisk test `
-  //config:boundary_symbol_config_test `
-  //rewriter:user_segment_history_rewriter_test `
-  //win32/base:preedit_window_config_test `
-  //renderer:window_util_test `
-  //renderer/win32:preedit_layout_test `
-  //renderer/win32:win32_renderer_util_test `
-  //win32/tip:tip_preedit_window_util_test `
-  //win32/tip:tip_lang_bar_test `
-  //session:session_handler_test `
+# 境界記号正規化・レンダラー・Linux 関連ターゲットの主要テストを実行
+bazelisk test --test_output=errors \
+  //config:boundary_symbol_config_test \
+  //rewriter:user_segment_history_rewriter_test \
+  //prediction:user_history_predictor_test \
+  //renderer:window_util_test \
+  //renderer/qt:qt_build_test \
+  //unix/ibus:all \
+  //session:session_handler_test \
   //client:client_impl_test
-
-# nowin タグ付きテストを明示実行する場合
-bazelisk test //prediction:user_history_predictor_test `
-  --build_tag_filters= --test_tag_filters=
 ```
 
-> `//prediction:user_history_predictor_test` は上流 `src/prediction/BUILD.bazel` で `tags = ["nowin"]` が付与されているため、Windows 上で明示検証する場合はタグフィルタを解除して実行します。
+全テストを実行する場合は上流 CI（`.github/workflows/linux.yaml`）と同様に以下を使用します。
+
+```bash
+bazelisk test ... -c dbg --build_tests_only --test_output=errors
+```
 
 ## GitHub Actions（手動実行）
 
 すべてのワークフローは `workflow_dispatch` のみで起動します。CI ビルドが必要な場合は対象ブランチを push したうえで手動実行してください。
 
-```powershell
-gh workflow run windows.yaml --ref <BRANCH>
+```bash
+gh workflow run linux.yaml --ref <BRANCH>
 ```
 
 ## Upstream（`google/mozc`）との同期
 
-```powershell
+```bash
 # 初回のみ upstream リモートを追加
 git remote add upstream https://github.com/google/mozc.git
 
@@ -136,18 +127,18 @@ git merge upstream/master
 
 ## ドキュメント
 
-### カスタマイズ・Windows 運用ドキュメント
+### カスタマイズ・他 OS 運用ドキュメント
 
-- [Windows フローティング変換表示ガイド](docs/win_floating_preedit_window.md)
 - [Configurable Boundary Symbol Normalization](docs/custom_boundary_symbols.md)
-- [Windows Mozc インストール・管理スクリプト](scripts/win/README.md)
 - [macOS フローティング変換表示ガイド](docs/mac_floating_preedit_window.md)
+- [Windows フローティング変換表示ガイド](docs/win_floating_preedit_window.md)
+- [Windows Mozc インストール・管理スクリプト](scripts/win/README.md)
 
 ### 上流ドキュメント
 
-- [How to build Mozc for Windows](docs/build_mozc_in_windows.md)
-- [How to build Mozc for macOS](docs/build_mozc_in_osx.md)
 - [How to build Mozc for Linux](docs/build_mozc_for_linux.md)
+- [How to build Mozc for macOS](docs/build_mozc_in_osx.md)
+- [How to build Mozc for Windows](docs/build_mozc_in_windows.md)
 - [How to build Mozc for Android](docs/build_mozc_for_android.md)
 - [About Branding](docs/about_branding.md)
 - [Vocabulary Policy](VOCABULARY_POLICY.md)
