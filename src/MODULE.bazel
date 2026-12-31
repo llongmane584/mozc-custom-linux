@@ -253,10 +253,10 @@ pkg_config_repository(
     name = "fcitx5",
     exec_os = ["linux"],
     packages = [
-        "Fcitx5Core",
         "Fcitx5Config",
-        "Fcitx5Utils",
+        "Fcitx5Core",
         "Fcitx5Module",
+        "Fcitx5Utils",
     ],
 )
 
