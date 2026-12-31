@@ -30,7 +30,10 @@
 #ifndef MOZC_UNIX_FCITX_FCITX_MOZC_H_
 #define MOZC_UNIX_FCITX_FCITX_MOZC_H_
 
+#include <fcitx-utils/eventloopinterface.h>
 #include <fcitx-utils/key.h>
+#include <fcitx-utils/rect.h>
+#include <fcitx/candidatelist.h>
 #include <fcitx/event.h>
 #include <fcitx/inputcontextproperty.h>
 #include <fcitx/text.h>
@@ -81,6 +84,7 @@ class MozcState : public InputContextProperty {
                       mozc::commands::Preedit raw_preedit = {});
   void SetOverlayCandidates(std::vector<PreeditOverlayCandidate> candidates,
                             int32_t focused_index);
+  void SetCandidateList(std::unique_ptr<CandidateList> candidate_list);
   // Displays an auxiliary message (e.g., an error message, a title of
   // candidate window). If the string is empty (""), hides the message
   // currently being displayed.
@@ -110,8 +114,13 @@ class MozcState : public InputContextProperty {
 
   void DrawAll();
   void UpdateOverlay();
+  void OnCursorRectChanged();
 
  private:
+  void ScheduleDeferredPreeditAfterCommit(const Rect& pre_commit_rect);
+  void StartOverlayCursorWaitTimer();
+  void CancelPostCommitOverlayWait();
+  void CancelPostCommitSync();
   void DisplayUsage();
   // Sends key event to the server. If the IPC succeeds, returns true and the
   // response is stored on 'out' (and 'out_error' is not modified). If the IPC
@@ -160,6 +169,13 @@ class MozcState : public InputContextProperty {
   const std::unique_ptr<KeyEventHandler> handler_;
 
   bool displayUsage_ = false;
+  bool had_client_preedit_before_parse_ = false;
+  bool committed_in_parse_ = false;
+  bool waiting_cursor_rect_for_overlay_ = false;
+  Rect pre_commit_cursor_rect_;
+  std::unique_ptr<EventSource> deferred_preedit_event_;
+  std::unique_ptr<EventSourceTime> overlay_cursor_wait_timer_;
+  std::unique_ptr<CandidateList> pending_candidate_list_;
   Text preedit_;
   Text floating_preedit_;
   mozc::commands::Preedit raw_preedit_;

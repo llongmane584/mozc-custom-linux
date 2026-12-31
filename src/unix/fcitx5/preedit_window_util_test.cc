@@ -633,5 +633,30 @@ TEST(PreeditWindowUtilTest, BuildPreeditOverlayStateConversionAndPreConversion) 
   }
 }
 
+TEST(PreeditWindowUtilTest, ShouldDeferPreeditAfterCommit) {
+  EXPECT_TRUE(ShouldDeferPreeditAfterCommit(/*committed_non_empty_result=*/true,
+                                            /*has_new_preedit=*/true));
+  EXPECT_FALSE(
+      ShouldDeferPreeditAfterCommit(/*committed_non_empty_result=*/true,
+                                    /*has_new_preedit=*/false));
+  EXPECT_FALSE(
+      ShouldDeferPreeditAfterCommit(/*committed_non_empty_result=*/false,
+                                    /*has_new_preedit=*/true));
+  EXPECT_FALSE(
+      ShouldDeferPreeditAfterCommit(/*committed_non_empty_result=*/false,
+                                    /*has_new_preedit=*/false));
+}
+
+TEST(PreeditWindowUtilTest, ShouldKeepWaitingForPostCommitCursorRect) {
+  EXPECT_TRUE(ShouldKeepWaitingForPostCommitCursorRect(
+      /*waiting=*/true, /*rect_changed=*/false, /*has_new_preedit=*/true));
+  EXPECT_FALSE(ShouldKeepWaitingForPostCommitCursorRect(
+      /*waiting=*/true, /*rect_changed=*/true, /*has_new_preedit=*/true));
+  EXPECT_FALSE(ShouldKeepWaitingForPostCommitCursorRect(
+      /*waiting=*/true, /*rect_changed=*/false, /*has_new_preedit=*/false));
+  EXPECT_FALSE(ShouldKeepWaitingForPostCommitCursorRect(
+      /*waiting=*/false, /*rect_changed=*/false, /*has_new_preedit=*/true));
+}
+
 }  // namespace
 }  // namespace fcitx

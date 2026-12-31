@@ -309,7 +309,7 @@ MozcEngine::MozcEngine(Instance* instance)
           return;
         }
         if (auto* state = mozcState(ic)) {
-          state->UpdateOverlay();
+          state->OnCursorRectChanged();
         }
       });
 

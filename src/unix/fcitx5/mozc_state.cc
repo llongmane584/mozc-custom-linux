@@ -30,9 +30,11 @@
 #include "unix/fcitx5/mozc_state.h"
 
 #include <fcitx-utils/capabilityflags.h>
+#include <fcitx-utils/event.h>
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/keysym.h>
 #include <fcitx-utils/log.h>
+#include <fcitx-utils/rect.h>
 #include <fcitx-utils/stringutils.h>
 #include <fcitx-utils/utf8.h>
 #include <fcitx/candidatelist.h>
@@ -42,6 +44,7 @@
 #include <fcitx/userinterface.h>
 
 #include <cstdint>
+#include <ctime>
 #include <memory>
 #include <optional>
 #include <string>
@@ -297,6 +300,7 @@ void MozcState::SelectCandidate(int32_t id) {
 // This function is called from SCIM framework.
 void MozcState::Reset() {
   MOZC_VLOG(1) << "resetim";
+  CancelPostCommitSync();
   std::string error;
   mozc::commands::Output raw_response;
   if (TrySendCommand(mozc::commands::SessionCommand::REVERT, &raw_response,
@@ -325,6 +329,7 @@ bool MozcState::Paging(bool prev) {
 void MozcState::FocusIn() {
   MOZC_VLOG(1) << "MozcState::FocusIn()";
 
+  CancelPostCommitSync();
   UpdatePreeditMethod();
   DrawAll();
 }
@@ -332,6 +337,7 @@ void MozcState::FocusIn() {
 // This function is called when the ic loses focus.
 void MozcState::FocusOut(const InputContextEvent& event) {
   MOZC_VLOG(1) << "MozcState::FocusOut()";
+  CancelPostCommitSync();
   std::string error;
   mozc::commands::Output raw_response;
 
@@ -350,21 +356,50 @@ void MozcState::FocusOut(const InputContextEvent& event) {
 
 bool MozcState::ParseResponse(const mozc::commands::Output& raw_response) {
   auto oldMode = composition_mode_;
+  const bool had_client_preedit =
+      HasNonEmptyPreeditText(ic_->inputPanel().clientPreedit());
+  const Rect pre_commit_rect = ic_->cursorRect();
   ClearAll();
+  had_client_preedit_before_parse_ = had_client_preedit;
+  committed_in_parse_ = false;
   const bool consumed = engine_->parser()->ParseResponse(raw_response, ic_);
+  had_client_preedit_before_parse_ = false;
   if (!consumed) {
     MOZC_VLOG(1) << "The input was not consumed by Mozc.";
   }
   OpenUrl();
-  DrawAll();
+  const bool has_new_preedit = HasNonEmptyPreeditText(floating_preedit_) ||
+                               HasNonEmptyPreeditText(preedit_);
+  if (ShouldDeferPreeditAfterCommit(committed_in_parse_, has_new_preedit)) {
+    ScheduleDeferredPreeditAfterCommit(pre_commit_rect);
+  } else {
+    if (!ShouldKeepWaitingForPostCommitCursorRect(
+            waiting_cursor_rect_for_overlay_,
+            ic_->cursorRect() != pre_commit_cursor_rect_, has_new_preedit)) {
+      CancelPostCommitOverlayWait();
+    } else if (!overlay_cursor_wait_timer_) {
+      StartOverlayCursorWaitTimer();
+    }
+    DrawAll();
+  }
   if (oldMode != composition_mode_ && aux_.empty() && preedit_.empty() &&
-      floating_preedit_.empty() && !ic_->inputPanel().candidateList()) {
+      floating_preedit_.empty() && !ic_->inputPanel().candidateList() &&
+      !pending_candidate_list_) {
     engine_->instance()->showInputMethodInformation(ic_);
   }
   return consumed;
 }
 
 void MozcState::SetResultString(const std::string& result_string) {
+  if (!result_string.empty()) {
+    if (had_client_preedit_before_parse_ &&
+        ic_->capabilityFlags().test(CapabilityFlag::Preedit)) {
+      ic_->inputPanel().setClientPreedit(Text());
+      ic_->updatePreedit();
+      had_client_preedit_before_parse_ = false;
+    }
+    committed_in_parse_ = true;
+  }
   ic_->commitString(result_string);
 }
 
@@ -379,6 +414,11 @@ void MozcState::SetOverlayCandidates(
     std::vector<PreeditOverlayCandidate> candidates, int32_t focused_index) {
   overlay_candidates_ = std::move(candidates);
   focused_candidate_index_ = focused_index;
+}
+
+void MozcState::SetCandidateList(
+    std::unique_ptr<CandidateList> candidate_list) {
+  pending_candidate_list_ = std::move(candidate_list);
 }
 
 void MozcState::SetAuxString(const std::string& str) { aux_ = str; }
@@ -408,12 +448,97 @@ void MozcState::SendCompositionMode(mozc::commands::CompositionMode mode) {
 void MozcState::SetUrl(const std::string& url) { url_ = url; }
 
 void MozcState::ClearAll() {
+  deferred_preedit_event_.reset();
   SetPreeditInfo(Text(), Text());
   overlay_candidates_.clear();
   focused_candidate_index_ = -1;
+  pending_candidate_list_.reset();
   SetAuxString("");
   ic_->inputPanel().reset();
   url_.clear();
+}
+
+void MozcState::CancelPostCommitOverlayWait() {
+  waiting_cursor_rect_for_overlay_ = false;
+  overlay_cursor_wait_timer_.reset();
+}
+
+void MozcState::CancelPostCommitSync() {
+  deferred_preedit_event_.reset();
+  CancelPostCommitOverlayWait();
+}
+
+void MozcState::ScheduleDeferredPreeditAfterCommit(
+    const Rect& pre_commit_rect) {
+  CancelPostCommitSync();
+  // Phase 1: keep clientPreedit empty while the current keyEvent finishes so
+  // frontends (e.g. ProcessKeyEventBatch) flush [empty preedit, commitString]
+  // first. Hide any previous overlay and clear InputPanel UI so nothing shows
+  // at the stale pre-commit cursor position.
+  ic_->updateUserInterface(UserInterfaceComponent::InputPanel);
+  engine_->hidePreeditOverlay(ic_);
+
+  pre_commit_cursor_rect_ = pre_commit_rect;
+  waiting_cursor_rect_for_overlay_ =
+      engine_->isPreeditOverlayAvailable() &&
+      ShouldUseFloatingPreedit(ic_, *engine_->preeditWindowConfig());
+
+  // Phase 2: on the next event loop turn (after InputContextEventBlocker has
+  // flushed the empty preedit + commitString), send the new clientPreedit and
+  // wait briefly for the client's updated cursorRect before showing the
+  // floating overlay.
+  deferred_preedit_event_ = engine_->instance()->eventLoop().addDeferEvent(
+      [this](EventSource*) {
+        auto keep_alive = std::move(deferred_preedit_event_);
+        if (!ic_->hasFocus()) {
+          CancelPostCommitOverlayWait();
+          return false;
+        }
+        const bool has_preedit = HasNonEmptyPreeditText(floating_preedit_) ||
+                                 HasNonEmptyPreeditText(preedit_);
+        if (!has_preedit) {
+          CancelPostCommitOverlayWait();
+          return false;
+        }
+        if (ic_->cursorRect() != pre_commit_cursor_rect_) {
+          CancelPostCommitOverlayWait();
+        }
+        DrawAll();
+        if (waiting_cursor_rect_for_overlay_) {
+          StartOverlayCursorWaitTimer();
+        }
+        return false;
+      });
+}
+
+void MozcState::StartOverlayCursorWaitTimer() {
+  overlay_cursor_wait_timer_ = engine_->instance()->eventLoop().addTimeEvent(
+      CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + kPostCommitOverlayCursorWaitUsec,
+      /*accuracy=*/0, [this](EventSourceTime*, uint64_t) {
+        auto keep_alive = std::move(overlay_cursor_wait_timer_);
+        waiting_cursor_rect_for_overlay_ = false;
+        if (!ic_->hasFocus()) {
+          return false;
+        }
+        UpdateOverlay();
+        return false;
+      });
+}
+
+void MozcState::OnCursorRectChanged() {
+  if (waiting_cursor_rect_for_overlay_) {
+    if (deferred_preedit_event_) {
+      if (ic_->cursorRect() != pre_commit_cursor_rect_) {
+        CancelPostCommitOverlayWait();
+      }
+      return;
+    }
+    if (ic_->cursorRect() == pre_commit_cursor_rect_) {
+      return;
+    }
+    CancelPostCommitOverlayWait();
+  }
+  UpdateOverlay();
 }
 
 void MozcState::DrawAll() {
@@ -441,11 +566,15 @@ void MozcState::DrawAll() {
   ic_->inputPanel().setAuxDown(plan.aux_down);
   if (plan.suppress_panel_candidates) {
     ic_->inputPanel().setCandidateList(nullptr);
+  } else if (pending_candidate_list_) {
+    ic_->inputPanel().setCandidateList(std::move(pending_candidate_list_));
   }
   ic_->updatePreedit();
   ic_->updateUserInterface(UserInterfaceComponent::InputPanel);
 
-  UpdateOverlay();
+  if (!waiting_cursor_rect_for_overlay_) {
+    UpdateOverlay();
+  }
 }
 
 void MozcState::UpdateOverlay() {
@@ -496,6 +625,7 @@ void MozcState::SetUsage(const std::string& title,
 }
 
 void MozcState::DisplayUsage() {
+  CancelPostCommitSync();
   displayUsage_ = true;
   engine_->hidePreeditOverlay(ic_);
 

@@ -149,6 +149,23 @@ struct InputPanelPreeditPlan {
 InputPanelPreeditPlan BuildInputPanelPreeditPlan(
     const InputPanelPreeditInput& input);
 
+// Fallback wait duration (microseconds) for the client to report an updated
+// cursor rectangle after committing text and immediately starting a new
+// preedit (e.g. typing the next character without pressing Enter).
+inline constexpr uint64_t kPostCommitOverlayCursorWaitUsec = 50000;
+
+// Returns true when a single Mozc response both commits a non-empty string and
+// starts a new non-empty preedit, requiring the client preedit update to be
+// split after the commit so clients cleanly transition through an empty
+// preedit (preedit-end -> commit -> preedit-start).
+bool ShouldDeferPreeditAfterCommit(bool committed_non_empty_result,
+                                   bool has_new_preedit);
+
+// Returns true if the overlay should remain deferred while waiting for the
+// client's post-commit cursor rectangle update.
+bool ShouldKeepWaitingForPostCommitCursorRect(bool waiting, bool rect_changed,
+                                              bool has_new_preedit);
+
 }  // namespace fcitx
 
 #endif  // MOZC_UNIX_FCITX5_PREEDIT_WINDOW_UTIL_H_
