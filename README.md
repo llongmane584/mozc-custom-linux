@@ -19,7 +19,7 @@
 - **対象環境**: Linux（Ubuntu 26.04 LTS x86_64）上の **Fcitx5** 利用を主対象としつつ、上流の Linux パッケージ（`mozc.zip`: `mozc_server`, `mozc_tool`, `mozc_renderer`, `ibus-engine-mozc`, `mozc_emacs_helper` 等）のビルド・テストを維持します。
 - **既存カスタマイズ**: `mozc-custom` / `mozc-custom-win` から引き継いだ境界記号正規化などの独自機能・テストを維持します。
 - **差分管理**: 上流 `google/mozc` および macOS / Windows 版との差分管理・マージコンフリクト回避のため、既存の `scripts/mac/`・`scripts/win/`・`src/mac/`・`src/win32/` は保持し、Linux 向けスクリプト・ドキュメントは独立したディレクトリへ配置していく方針です。
-- **CI 運用**: `.github/workflows/*.yaml` はすべて手動実行（`workflow_dispatch`）のみとしています。
+- **CI 運用**: ビルド・テスト・Lint はすべてローカル実行を基本とし、GitHub Actions は原則実行しません。`.github/workflows/*.yaml` はすべて手動実行（`workflow_dispatch`）のみとし、どうしてもリモート成果物取得等が必要な場合だけ最小限のジョブを手動実行する方針です。
 
 ## 前提環境（Ubuntu 26.04 LTS x86_64）
 
@@ -111,12 +111,27 @@ bazelisk test --test_output=errors \
 bazelisk test ... -c dbg --build_tests_only --test_output=errors
 ```
 
-## GitHub Actions（手動実行）
+## Lint チェック（ローカル実行）
 
-すべてのワークフローは `workflow_dispatch` のみで起動します。CI ビルドが必要な場合は対象ブランチを push したうえで手動実行してください。
+`BUILD.bazel` / `MODULE.bazel` のフォーマット確認（`buildifier`）は GitHub Actions ではなくローカルで実行します。
 
 ```bash
+cd src
+go run github.com/bazelbuild/buildtools/buildifier@latest --mode=diff -r .
+```
+
+## GitHub Actions（原則実行しない・必要最小限のみ手動実行）
+
+ビルド・テスト・Lint はローカル環境で完結させる方針のため、**GitHub Actions は基本的に実行しません**。全ワークフローは自動トリガーを持たず `workflow_dispatch` のみとしています。
+
+どうしても GitHub Actions 上での成果物ビルド（`mozc.zip` / `fcitx5-mozc`）などが必要な場合のみ、最小限のジョブを手動実行してください。`linux.yaml` はデフォルトで `build` ジョブのみ実行し、重い全テスト（`test` ジョブ）は実行しません。
+
+```bash
+# 成果物ビルドのみ（run_build=true, run_tests=false）
 gh workflow run linux.yaml --ref <BRANCH>
+
+# どうしてもリモートで全テストが必要な場合のみ
+gh workflow run linux.yaml --ref <BRANCH> -f run_build=false -f run_tests=true
 ```
 
 ## Upstream（`google/mozc`）との同期
